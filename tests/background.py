@@ -81,6 +81,63 @@ def bracket(target):
     print("PASS existing, changed, missing face, replaced, units, scene")
 
 
+def sweep(target, moving, fixed):
+    ids=[moving,*fixed]
+    report=run("check",target=target,ids=ids)
+    assert report["passed"],report
+    expected={i:p["fingerprint"] for i,p in report["parts"].items()}
+    kwargs=dict(target=target,moving=moving,fixed=fixed,axis="X",travel_mm=16,
+        step_mm=1,expected=expected)
+    start=run("inspect")
+    r=run("motion",**kwargs)
+    assert run("inspect")==start
+    assert len(r["samples"])==17
+    return r
+
+
+def slide(target,temp):
+    args=dict(target=target,rail_mm=36,carriage_mm=10,gap_mm=.25,collection="Slide",recovery=temp)
+    r=run("create",**args)
+    assert (Path(temp)/r["recovery"]).exists()
+    assert Path(bpy.data.filepath).name=="fixture.blend"
+    rejects("create",**args)
+    rail,cap=r["rail_id"],r["carriage_id"]
+    assert r["parts"][rail]["dimensions_mm"]==[36,16,6]
+    assert r["parts"][cap]["dimensions_mm"]==[10,14,6.5]
+    clean=sweep(target,cap,[rail])
+    assert clean["passed"],clean
+    stop=core.object_id(cube("Stop",(18.5,5.5,4),(1,1,1)))
+    bad=sweep(target,cap,[rail,stop])
+    assert not bad["passed"] and bad["first_blocked_mm"]==4,bad
+    for i,step in enumerate(bad["samples"]):
+        assert abs(step["overlap_mm3"][stop]-int(4<=i<=13))<1e-4
+        assert step["overlap_mm3"][rail]<1e-4
+    print("PASS generated, 17 samples, contacts, obstruction, cleanup")
+
+
+def lid(target):
+    # Independent existing parts: a hollow open box and a flat sliding cover.
+    verts=[(x,y,z) for z,a in [(0,10),(6,10),(6,9),(1,9)]
+           for x,y in [(-a,-a),(a,-a),(a,a),(-a,a)]]
+    faces=[(3,2,1,0),(12,13,14,15)]
+    for base in (0,4,8):
+        for i in range(4):
+            a=base+i
+            b=base+(i+1)%4
+            faces.append((a,b,b+4,a+4))
+    data=bpy.data.meshes.new("Existing")
+    data.from_pydata(verts,[],faces)
+    box=bpy.data.objects.new("Box",data)
+    bpy.context.collection.objects.link(box)
+    top=cube("Lid",(0,0,7),(20,20,1))
+    stop=cube("Lid stop",(13.5,0,7),(1,1,2))
+    fixed=[core.object_id(box),core.object_id(stop)]
+    assert sweep(target,core.object_id(top),fixed)["first_blocked_mm"]==4
+    stop.location.x=80
+    assert sweep(target,core.object_id(top),fixed)["passed"]
+    print("PASS existing box, sliding lid, moved stop")
+
+
 def main():
     scene=bpy.context.scene
     scene.name="SlideDemo"
@@ -90,6 +147,8 @@ def main():
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(temp)/"fixture.blend"))
         target=run("inspect")["target_id"]
         bracket(target)
+        slide(target, temp)
+        lid(target)
 
 
 if __name__=="__main__":

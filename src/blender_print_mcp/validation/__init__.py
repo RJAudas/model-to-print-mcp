@@ -94,3 +94,104 @@ class Session:
         key=uuid4().hex
         self.jobs[key]={"parts":parts,"exports":ids,"motion":None}
         return dict(report,job_id=key)
+
+
+    async def create(self,target_id,**params):
+        self.target(target_id)
+        recovery=self.state/"recovery"
+        recovery.mkdir(exist_ok=True)
+        result=await self.request("create",recovery=str(recovery),**params)
+        valid_report(result["parts"],[result["rail_id"],result["carriage_id"]])
+        return result
+
+    def journal(self):
+        return self.state/(self.scene["scene_key"]+".json")
+
+    def entries(self):
+        path=self.journal()
+        return json.loads(path.read_text(encoding="utf8")) if path.exists() else []
+
+    def marker(self,part):
+        return {"name":part["name"],"pid":self.scene["pid"],"id":part["id"],
+                "slide":part["slide"],"role":part["role"]}
+
+    def matches(self,part,marker):
+        if marker["slide"]:
+            return (marker["slide"],marker["role"])==(part["slide"],part["role"])
+        return (marker["name"]==part["name"] or
+                (marker["pid"]==self.scene["pid"] and marker["id"]==part["id"]))
+
+    def required(self,job):
+        return [entry for entry in self.entries() if any(
+            self.matches(part,marker) for marker in entry["exports"]
+            for part in job["parts"].values())]
+
+    def remember(self,job,parts,request):
+        """Persist requirements, never passing reports. Re-inspection cannot erase them."""
+        moving=request["moving"]
+        fixed=request["fixed"]
+        motion={k:request[k] for k in ("travel_mm","step_mm","axis")}
+        for prev in self.required(job):
+            require(motion==prev["motion"] and self.matches(parts[moving],prev["moving"])
+                and all(any(self.matches(parts[k],m) for k in fixed) for m in prev["fixed"]),
+                "Repeat the original motion and include every recorded obstacle.")
+        entry={"exports":[self.marker(p) for p in job["parts"].values()],
+               "motion":motion,"moving":self.marker(parts[moving]),
+               "fixed":[self.marker(parts[k]) for k in fixed],"run":uuid4().hex}
+        path=self.journal()
+        old=self.entries()
+        overlapping=self.required(job)
+        # Retain required tests for all objects even if a retry exports a subset.
+        for item in overlapping:
+            for obj in item["exports"]:
+                if obj not in entry["exports"]:
+                    entry["exports"].append(obj)
+        tmp=path.with_suffix(".tmp")
+        tmp.write_text(json.dumps([e for e in old if e not in overlapping]+[entry]),encoding="utf8")
+        tmp.replace(path)
+        return entry["run"]
+
+    async def sample(self,job_id,**request):
+        job=self.job(job_id)
+        job["motion"]=None
+        moving=request["moving"]
+        fixed=request["fixed"]
+        participants=[moving,*fixed]
+        require(len(set(participants))==len(participants) and moving in job["parts"]
+            and set(job["exports"])<=set(participants),"Check the moving part and include all exports.")
+        import math
+        count=math.ceil(request["travel_mm"]/request["step_mm"])
+        require((count+1)*len(fixed)<=512,"At most 512 part comparisons per request.")
+        current=await self.request("check",ids=participants)
+        parts=current["parts"]
+        valid_report(parts,participants)
+        for key,p in job["parts"].items():
+            if p["slide"]:
+                require(parts[moving]["slide"]==p["slide"] and parts[moving]["role"]=="carriage"
+                    and any(parts[f]["slide"]==p["slide"] and parts[f]["role"]=="rail"
+                            for f in fixed),"Include the original carriage and rail.")
+        run=self.remember(job,parts,request)
+        require(current["passed"] is True and all(p["passed"] for p in parts.values()),
+                "Invalid solid in motion request.")
+        require(all(parts[k]["fingerprint"]==v["fingerprint"] for k,v in job["parts"].items()),
+                "Parts changed. Run check_mesh again.")
+        result=await self.request("motion",expected=fingerprints(parts),**request)
+        samples=result["samples"]
+        valid_report(result["parts"],participants)
+        require(fingerprints(result["parts"])==fingerprints(parts) and len(samples)==count+1,
+                "Incomplete motion result.")
+        clear=True
+        for i,sample in enumerate(samples):
+            volumes=sample["overlap_mm3"]
+            distance=request["travel_mm"] if i==count else i*request["step_mm"]
+            require(set(volumes)==set(fixed) and sample["mm"]==distance,
+                    "Missing motion sample or obstacle.")
+            for v in volumes.values():
+                if type(v) not in (float,int) or not 0<=v<=1e-4:
+                    clear=False
+        if result["passed"] is True:
+            require(clear and not result["inconclusive_mm"] and result["first_blocked_mm"] is None,
+                    "Invalid motion summary.")
+            job["motion"]={"run":run,"fingerprints":fingerprints(parts)}
+        return dict(result,job_id=job_id)
+

@@ -40,6 +40,31 @@ async def check_mesh(ctx: Context, target_id: ID, part_ids: Parts) -> dict[str, 
         return await service.check(target_id,part_ids)
 
 
+Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
+Distance = Annotated[float,Field(le=10000,ge=.001,allow_inf_nan=False)]
+
+
+@mcp.tool()
+async def create_dovetail_slide(ctx: Context, target_id: ID, rail_mm: Distance=36,
+    carriage_mm: Distance=10, gap_mm: Distance=0.25, collection: Name="Dovetail") -> dict[str,object]:
+    """Create two solids in a new collection. The gap is horizontal mm per side. Does not save over the source."""
+    service=session(ctx)
+    async with service.serial():
+        return await service.create(target_id,rail_mm=rail_mm,carriage_mm=carriage_mm,
+            gap_mm=gap_mm,collection=collection)
+
+
+@mcp.tool()
+async def sample_linear_motion(ctx: Context, job_id: ID, moving: Part, fixed: Parts,
+    axis: Literal["X","Y","Z","-X","-Y","-Z"]="X",travel_mm: Distance=16,
+    step_mm: Distance=1) -> dict[str,object]:
+    """Check sampled translation. Include every fixed obstacle. No physical fit or continuous clearance guarantee."""
+    service=session(ctx)
+    async with service.serial():
+        return await service.sample(job_id,moving=moving,fixed=fixed,axis=axis,
+            travel_mm=travel_mm,step_mm=step_mm)
+
+
 def main():
     mcp.run(transport="stdio")
 

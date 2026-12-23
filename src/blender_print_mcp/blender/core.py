@@ -84,6 +84,7 @@ def world_dimensions(obj, factor):
 
 
 def resolve(ids):
+    bpy.context.view_layer.update()
     objects = {object_id(o): o for o in bpy.context.view_layer.objects}
     if not ids or len(set(ids)) != len(ids) or not set(ids) <= objects.keys():
         raise ValueError("Missing, duplicate or replaced part. Inspect again.")
@@ -177,5 +178,150 @@ def check(ids):
 
 
 def operations():
-    return {"check":check}
+    return {"check":check,"create":create,"motion":motion}
+
+
+
+def prism(profile,x0,length):
+    n=len(profile)
+    vertices=[(x,y,z) for x in (x0,x0+length) for y,z in profile]
+    faces=[tuple(reversed(range(n))),tuple(range(n,2*n))]
+    for i in range(n):
+        j=(i+1)%n
+        faces.append((i,j,n+j,n+i))
+    return vertices,faces
+
+
+def new_object(name,collection,vertices,faces):
+    mesh=bpy.data.meshes.new(name)
+    obj=None
+    try:
+        mesh.from_pydata(vertices,[],faces)
+        mesh.update()
+        obj=bpy.data.objects.new(name,mesh)
+        collection.objects.link(obj)
+        return obj
+    except Exception:
+        if obj is not None:
+            bpy.data.objects.remove(obj,do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+        raise
+
+
+def remove_object(obj):
+    data=obj.data
+    bpy.data.objects.remove(obj,do_unlink=True)
+    if not data.users:
+        bpy.data.meshes.remove(data)
+
+
+def create(rail_mm,carriage_mm,gap_mm,collection,recovery):
+    if not (1<=carriage_mm and carriage_mm+5<=rail_mm<=1000 and .01<=gap_mm<=1):
+        raise ValueError("Use a 0.01–1 mm gap and leave 5 mm of rail before the carriage.")
+    if bpy.data.collections.get(collection):
+        raise ValueError("Collection exists. Choose a new name.")
+    key=uuid.uuid4().hex
+    backup=Path(recovery)/("before-slide-"+key+".blend")
+    if backup.exists() or "FINISHED" not in bpy.ops.wm.save_as_mainfile(
+            filepath=str(backup),copy=True,check_existing=False):
+        raise ValueError("Recovery copy failed. No parts created.")
+    # At a common Z the rail flank is y = 3 + (z-2)/2. Offset it horizontally.
+    bottom=2+gap_mm
+    top=6+gap_mm
+    narrow=3+1.5*gap_mm
+    wide=5+1.5*gap_mm
+    rail=[(-8,0),(8,0),(8,2),(3,2),(5,6),(-5,6),(-3,2),(-8,2)]
+    cap=[(-7,bottom),(-narrow,bottom),(-wide,top),(wide,top),(narrow,bottom),
+         (7,bottom),(7,bottom+6.5),(-7,bottom+6.5)]
+    group=bpy.data.collections.new(collection)
+    added=[]
+    try:
+        bpy.context.scene.collection.children.link(group)
+        for role,profile,x,length in (("rail",rail,0,rail_mm),("carriage",cap,5,carriage_mm)):
+            obj=new_object(collection+"-"+role,group,*prism(profile,x,length))
+            added.append(obj)
+            obj["print_slide_id"]=key
+            obj["print_slide_role"]=role
+        ids=[object_id(o) for o in added]
+        info=check(ids)
+        if not info["passed"]:
+            raise ValueError("Generated solids failed mesh checks.")
+        return {"collection":group.name,"rail_id":ids[0],"carriage_id":ids[1],
+                "gap_mm":gap_mm,"parts":info["parts"],"recovery":backup.name}
+    except Exception:
+        for obj in added:
+            remove_object(obj)
+        bpy.data.collections.remove(group)
+        raise
+
+
+@contextmanager
+def temporary_solids(shapes):
+    scratch={}
+    try:
+        for k,(vertices,faces,_) in shapes.items():
+            scratch[k]=new_object("_print_test",bpy.context.scene.collection,vertices,faces)
+        yield scratch
+    finally:
+        for obj in scratch.values():
+            remove_object(obj)
+
+
+def overlap(mover,stop):
+    modifier=mover.modifiers.new("Print intersection","BOOLEAN")
+    try:
+        modifier.operation="INTERSECT"
+        modifier.solver="EXACT"
+        modifier.object=stop
+        graph=bpy.context.evaluated_depsgraph_get()
+        result=mover.evaluated_get(graph)
+        bm=bmesh.new()
+        try:
+            bm.from_mesh(result.data)
+            if not bm.faces:
+                return 0.0
+            if any(not e.is_manifold for e in bm.edges):
+                return None
+            vol=abs(bm.calc_volume(signed=True))
+            return vol if math.isfinite(vol) else None
+        finally:
+            bm.free()
+    finally:
+        mover.modifiers.remove(modifier)
+
+
+def motion(moving,fixed,axis,travel_mm,step_mm,expected):
+    ids=[moving,*fixed]
+    reports,shapes=snapshot(ids,expected)
+    if not all(r["passed"] for r in reports.values()):
+        raise ValueError("Each obstacle must also be a closed valid mesh.")
+    count=math.ceil(travel_mm/step_mm)
+    if (count+1)*len(fixed)>512:
+        raise ValueError("Reduce the work to 512 or fewer pair comparisons.")
+    vector=Vector((0,0,0))
+    vector["XYZ".index(axis[-1])]=-1 if axis.startswith("-") else 1
+    samples=[]
+    first=None
+    peak=0.0
+    uncertain=[]
+    end=time.monotonic()+50
+    with temporary_solids(shapes) as objects:
+        for i in range(count+1):
+            distance=travel_mm if i==count else i*step_mm
+            objects[moving].location=vector*distance
+            volumes={}
+            for obstacle in fixed:
+                if time.monotonic()>end:
+                    raise ValueError("Motion timed out. No passing report.")
+                volumes[obstacle]=overlap(objects[moving],objects[obstacle])
+            if None in volumes.values():
+                uncertain.append(distance)
+            positive=max((v for v in volumes.values() if v is not None),default=0)
+            peak=max(peak,positive)
+            if positive>1e-4 and first is None:
+                first=distance
+            samples.append({"mm":distance,"overlap_mm3":volumes})
+    return {"parts":reports,"samples":samples,"first_blocked_mm":first,"peak_mm3":peak,
+            "inconclusive_mm":uncertain,"passed":first is None and not uncertain,
+            "scope":"Sampled volume only. Clearance, retention and physical fit untested."}
 
