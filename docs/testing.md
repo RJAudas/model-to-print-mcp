@@ -1,0 +1,34 @@
+# Verification and contributions
+
+Use synthetic data and keep test outputs out of source control. The default tests run without a desktop, printer, accounts or user skills. From a locked checkout run the following commands.
+
+```powershell
+uv sync --locked
+uv run --locked ruff check src tests examples
+uv run --locked pytest -q
+blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python tests/background.py
+```
+
+The unit suite checks the public inventory, response validation, work limits, error recovery, motion requirements, output paths, file verification and a second-file failure. The Blender suite adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
+
+## Live check
+
+Prepare the [two demo files](../examples/README.md) and open one in a dedicated Blender window. Start the bridge. The following test adds a collection to the open disposable scene and writes a bracket STL. A clear scene also produces the pair. The blocked scene must produce no slide files. Run once per scene, changing the final filename to match the open file.
+
+```powershell
+$env:BLENDER_LAB_EXE = "$local/labenv/Scripts/blender-mcp.exe"
+$env:BLENDER_MCP_PORT = "49876"
+$env:BLENDER_PRINT_OUTPUT = "$local/exports"
+$env:BLENDER_PRINT_STATE = "$local/private-state"
+uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
+```
+
+For a release, repeat in a clean clone through Codex with and without the optional skill. Verify the five tool names. Check a stale part after a manual edit and a failed motion test after reconnecting. An omitted stop, shorter sweep or mesh-only retry cannot release the failed job. Stop the bridge and confirm a bounded error. Reconnect, reinspect, repeat the full checks and verify recovery.
+
+## Slicer check
+
+Import the clear pair separately at 100% scale in Bambu Studio. Expect 36 × 16 × 6 mm and 10 × 14 × 6.5 mm, allowing the arranged parts to rotate about Z. Check the bottom contacts, narrowing rail, carriage cavity, bridge and top layers. Record versions, warnings and untested checks. Do not send a print.
+
+## Changes
+
+Add a failing test or independent geometry case for a changed rule. Keep UI tests separate from automated checks. Update the affected contract, demo and limitations together. Use placeholders in examples and include neither private libraries nor proprietary profiles.

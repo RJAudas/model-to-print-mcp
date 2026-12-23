@@ -1,0 +1,33 @@
+# Tool contracts
+
+All distances are millimeters. Use a saved file, a metric scene with scale length 0.001, Object Mode and local, editable mesh objects. The protocol uses string IDs. Inspect again after changing the file, scene, view layer or Blender instance.
+
+## Inspect and generate
+
+- `inspect_scene()` reads the active target, file, scene, mode, scale, Blender version, object IDs, names, selection and world dimensions. It works before editing prerequisites are met. It does not save anything.
+- `create_dovetail_slide(target_id, rail_mm=36, carriage_mm=10, gap_mm=0.25, collection="Dovetail")` requires a new simple collection name. Use a 1 mm or longer carriage, a rail at least 5 mm longer and at most 1,000 mm, and a horizontal gap per side of 0.01–1 mm. The return value includes `rail_id`, `carriage_id`, measured parts, gap and recovery filename.
+
+The rail starts at X = 0. Its base spans Y = ±8 and Z = 0–2. Its head widens from Y = ±3 at Z = 2 to Y = ±5 at Z = 6. The carriage starts at X = 5. Its outside width is 14 and height is 6.5. The cavity offsets each flank horizontally at the same Z. The demonstration uses the same nominal value for the vertical gaps. No universal tolerance is implied.
+
+Creating parts saves a recovery copy in the private state directory before editing. The maker decides when to save the open project. Renames and selections do not substitute new geometry for the original objects.
+
+## Check and sample
+
+- `check_mesh(target_id, part_ids)` accepts 1–32 distinct IDs for the export. It reads evaluated viewport geometry with world transforms. Each object must have one connected closed solid, positive signed volume, consistent winding and no boundary, non-manifold or tiny edges or degenerate faces. Review the per-part counts. A failed check returns no job. A new check supersedes prior overlapping jobs in that session.
+- `sample_linear_motion(job_id, moving, fixed, axis="X", travel_mm=16, step_mm=1)` takes one moving export ID and 1–32 distinct fixed IDs, including other exported parts and any extra obstacles. Use X, Y, Z or their negative forms. Use positive travel and step between 0.001 and 10,000. Include both endpoints and a final partial step if needed. The maximum is 512 sample and obstacle comparisons per request.
+
+Temporary copies use exact Boolean intersections. Every sample returns the volume in mm³ by obstacle ID. The first volume above 0.0001 mm³ blocks the job. The peak is the largest individual pair overlap. An inconclusive result also blocks export. Inspect the first blocked position, even when both ends clear. Contact can have zero overlap.
+
+The generated carriage must be checked against its matching rail. For existing objects, the server learns that motion is required when a motion request is made. Specify every relevant obstacle. The server cannot infer movement from an arbitrary mesh or check an unlisted obstacle.
+
+## Export
+
+`export_stl(job_id, folder)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts and dimensions.
+
+The server rechecks the participants against their evaluated geometry and transform fingerprints. A failed, stale or incomplete required report blocks every output. After staging isolated triangulated solids, the server reads binary STL sizes, triangle counts and bounds independently. It releases the whole batch in a new folder only if every file agrees within 0.001 mm.
+
+## Recovering a job
+
+The private journal remembers motion requirements per saved file and scene. Even after reconnecting, repeat the original motion with the original participants, axis, travel and step. To inspect a changed design, start from `inspect_scene` and rerun all checks. A prior pass is never restored from disk. If parts cannot be matched, keep the job blocked.
+
+Use separate named scenes for independent design studies. The journal is local workflow state, not a security boundary. Export through Blender itself and copies opened on other machines are outside this server’s control. If Blender fails to answer during a write, inspect the file, recovery folder and output directory before considering another operation.

@@ -1,0 +1,11 @@
+# Security and local data
+
+The [official Blender Lab server](https://www.blender.org/lab/mcp-server/) can execute Python in Blender. Its local TCP listener has no client authentication in the tested revision. A program that can reach it can bypass every print rule. A separate Blender profile protects settings but provides no operating system isolation.
+
+- Use a trusted isolated system or VM without sensitive files. Bind the add-on to 127.0.0.1, disable auto-start and code logging, and stop it after each session. Never publish, tunnel or forward the port.
+- Install reviewed revisions. Only trust the demo project after reviewing its configuration. Expose only the five print tools. Do not register a generic Python tool alongside them.
+- Work on saved copies. Use private local directories for state and output. Keep one writer per instance and share the same state path between its sessions. Avoid network drives and writable shared folders.
+- The wrapper sends bundled operations and encoded arguments. It returns local paths, selected names and measurements to the MCP client. Check the client’s data handling before opening a sensitive model.
+- The state folder may contain full recovery copies and part names. Protect it like the source files. Do not put it in source control. After a timeout the operation may still be completing. Inspect before retrying.
+
+If an unexpected write occurs, stop the bridge, preserve the recovery copy and review the destination. Report reproducible issues privately to the maintainer using synthetic inputs. Do not include local paths, credentials, unreleased designs or private logs in public reports.

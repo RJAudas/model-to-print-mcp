@@ -1,0 +1,87 @@
+"""Manual, opt-in exercise of both stdio servers against the open synthetic demo."""
+
+import argparse
+import asyncio
+import os
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def exercise(path):
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "blender_print_mcp.server"],
+        env={k: v for k, v in os.environ.items() if k.startswith("BLENDER_")},
+    )
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        tools = await client.list_tools()
+        assert {t.name for t in tools.tools} == {
+            "inspect_scene",
+            "check_mesh",
+            "create_dovetail_slide",
+            "sample_linear_motion",
+            "export_stl",
+        }
+
+        async def call(tool, **args):
+            response = await client.call_tool(tool, args)
+            if response.isError or not response.structuredContent:
+                raise RuntimeError(str(response.content))
+            return response.structuredContent
+
+        data = await call("inspect_scene")
+        objects = {o["name"]: o["id"] for o in data["objects"]}
+        if (
+            data["background"]
+            or Path(data["file"]).resolve() != path
+            or data["scene"] != "SlideDemo"
+            or not {"Base", "Lid", "Lid stop", "Bracket"} <= objects.keys()
+        ):
+            raise ValueError("Open only the saved, disposable SlideDemo named on this command.")
+        if path.stem in ("clean", "blocked") and (path.stem == "blocked") != ("Stop" in objects):
+            raise ValueError(
+                "Unexpected Stop fixture. Prepare blocked.blend with the blocked argument."
+            )
+        target = data["target_id"]
+        batch = uuid4().hex[:8]
+        bracket = await call("check_mesh", target_id=target, part_ids=[objects["Bracket"]])
+        one = await call("export_stl", job_id=bracket["job_id"], folder="bracket-" + batch)
+        assert one["files"][0]["dimensions_mm"] == [20, 12, 4]
+        pair = await call("create_dovetail_slide", target_id=target, collection="Test-" + batch)
+        rail, cap = pair["rail_id"], pair["carriage_id"]
+        job = (await call("check_mesh", target_id=target, part_ids=[rail, cap]))["job_id"]
+        fixed = [rail] + ([objects["Stop"]] if "Stop" in objects else [])
+        travel = await call("sample_linear_motion", job_id=job, moving=cap, fixed=fixed)
+        assert len(travel["samples"]) == 17
+        name = "slide-" + batch
+        if len(fixed) > 1:
+            assert not travel["passed"] and travel["first_blocked_mm"] == 4
+            refused = await client.call_tool("export_stl", {"job_id": job, "folder": name})
+            assert (
+                refused.isError and not (Path(os.environ["BLENDER_PRINT_OUTPUT"]) / name).exists()
+            )
+            print("Blocked at 4 mm. No slide files.")
+        else:
+            assert travel["passed"] and travel["peak_mm3"] <= 0.0001
+            exports = await call("export_stl", job_id=job, folder=name)
+            for record, expected in zip(
+                exports["files"], ([36, 16, 6], [10, 14, 6.5]), strict=True
+            ):
+                assert all(
+                    abs(x - y) <= 0.001
+                    for x, y in zip(record["dimensions_mm"], expected, strict=True)
+                )
+            print(exports)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--demo", required=True, type=Path, help="Absolute file to edit in the open Blender window"
+    )
+    asyncio.run(exercise(parser.parse_args().demo.resolve(strict=True)))

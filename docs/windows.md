@@ -1,0 +1,67 @@
+# Windows setup
+
+Use a trusted, disposable project and a Blender test environment without sensitive data. The [Lab add-on](https://www.blender.org/lab/mcp-server/) runs Python in Blender. Only start its bridge for the time needed. Read [SECURITY.md](../SECURITY.md).
+
+## 1. Prepare the two Python environments
+
+Install Git, Python 3.12, uv, local Codex and Blender 5.2.6 LTS. Start PowerShell from a fresh checkout. The examples below assume Blender is available as `blender.exe`. Substitute its full path if necessary. Keep the Lab checkout and local state outside the print repository.
+
+```powershell
+$printRepo = (Get-Location).Path
+$local = Join-Path (Split-Path $printRepo -Parent) 'print-demo-local'
+New-Item -ItemType Directory -Path $local
+uv sync --locked --python 3.12
+git clone --depth 1 --branch v1.0.3 https://projects.blender.org/lab/blender_mcp.git "$local/lab"
+if ((git -C "$local/lab" rev-parse HEAD) -ne '2cea8d566dde07fbac28a61d698909d69724e853') { throw "Unexpected Lab revision" }
+uv venv --python 3.12 "$local/labenv"
+uv pip install --python "$local/labenv/Scripts/python.exe" "$local/lab/mcp" "mcp==1.30.0"
+```
+
+The print server launches the Lab executable internally. Avoid registering a second general Blender server in this project. Keep stdout reserved for MCP messages.
+
+## 2. Install the matching extension in a separate profile
+
+In the same shell, set the following process-local variables. They keep the test configuration apart from normal preferences. They do not isolate the computer from Python execution.
+
+```powershell
+$env:BLENDER_USER_RESOURCES = "$local/profile"
+$env:BLENDER_USER_CONFIG = "$local/profile/config"
+$env:BLENDER_USER_SCRIPTS = "$local/profile/scripts"
+$env:BLENDER_USER_EXTENSIONS = "$local/profile/extensions"
+$env:TEMP = "$local/temp"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+blender.exe -b --factory-startup --offline-mode -c extension build --source-dir "$local/lab/addon/blender_mcp_addon" --output-filepath "$local/mcp-1.0.3.zip"
+blender.exe -b --factory-startup --offline-mode -c extension install-file -r user_default --enable "$local/mcp-1.0.3.zip"
+blender.exe -b --offline-mode --python-exit-code 1 --python-expr 'import bpy; p=bpy.context.preferences.addons["bl_ext.user_default.mcp"].preferences; p.use_autostart=False; p.use_log=False; p.port=49876; p.host="127.0.0.1"; bpy.ops.wm.save_userpref()'
+```
+
+Use PowerShell 7 for the quoted Python expression. Lab v1.0.3 otherwise defaults to automatic startup. The live add-on checks Blender’s online access setting even on loopback. The demo uses `--online-mode` only for that test process. Keep other Blender sessions separate.
+
+## 3. Configure the demo project
+
+Create `$local/demo`. Merge the [example configuration](../examples/config.example.toml) into its `.codex/config.toml` using absolute local paths. In a new project, use the example as the entire file. Preserve any other entries. Keep the real config private.
+
+| Setting | Local value |
+| --- | --- |
+| `command` | `$printRepo/.venv/Scripts/blender-print-mcp.exe` |
+| `BLENDER_LAB_EXE` | `$local/labenv/Scripts/blender-mcp.exe` |
+| `BLENDER_MCP_PORT` | The add-on port, here `49876`. The child uses 127.0.0.1. |
+| `BLENDER_PRINT_OUTPUT` | An absolute local folder for verified batches, such as `$local/exports`. |
+| `BLENDER_PRINT_STATE` | A private writable directory for the journal, locks and recovery copies. Use the same path for this bridge across sessions. |
+
+Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/blender-print` to `$local/demo/.agents/skills/blender-print`. Open a new local Codex session there. Confirm the five tools listed in the [README](../README.md).
+
+## 4. Run, stop and remove
+
+Follow [the examples](../examples/README.md). In Blender preferences, open the MCP add-on settings and start the server manually. Verify the file and scene twice with `inspect_scene` before making changes.
+
+Stop the bridge in the add-on settings, exit the demo session and close the test Blender window when finished. Close the shell to discard process-local variables. To uninstall, remove only this server entry and any demo skill copy. Disable the extension in the dedicated profile. Preserve user models, existing exports and recovery copies.
+
+## Troubleshooting
+
+- **No tools.** Check project trust, both executable paths, port, dependency lock and the enabled list. A changed Lab tool schema requires a matched pair and a new read-only probe.
+- **Bridge unreachable.** Check online access, manual start, port and active instance. Verify that the bridge is actually responding. Do not expose the port to the network.
+- **Stale or missing job.** Inspect again, choose the correct IDs and repeat all requested checks. Include all original stops. After an unknown write, inspect the scene and output before any further change.
+- **Unsupported units.** Use a copy prepared at one Blender unit per millimeter. Changing the display label alone does not convert geometry.
+- **Output collision.** Choose a fresh simple folder name. No overwrite switch exists.
