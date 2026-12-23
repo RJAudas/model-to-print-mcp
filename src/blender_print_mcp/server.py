@@ -1,13 +1,14 @@
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
-from mcp.server.fastmcp import FastMCP, Context
+
+from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field, StringConstraints
 
 from .lab import connect
-from .validation import Session
+from .validation.session import Session
 
 Part = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
-Parts = Annotated[list[Part], Field(min_length=1,max_length=32)]
+Parts = Annotated[list[Part], Field(min_length=1, max_length=32)]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 
 
@@ -27,7 +28,7 @@ def session(ctx):
 @mcp.tool()
 async def inspect_scene(ctx: Context) -> dict[str, object]:
     """Inspect the live file, scene, units, object IDs and selection. Returns target_id."""
-    service=session(ctx)
+    service = session(ctx)
     async with service.serial():
         return await service.inspect()
 
@@ -35,34 +36,60 @@ async def inspect_scene(ctx: Context) -> dict[str, object]:
 @mcp.tool()
 async def check_mesh(ctx: Context, target_id: ID, part_ids: Parts) -> dict[str, object]:
     """Check explicit printable part IDs. A successful result starts a new export job."""
-    service=session(ctx)
+    service = session(ctx)
     async with service.serial():
-        return await service.check(target_id,part_ids)
+        return await service.check(target_id, part_ids)
 
 
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
-Distance = Annotated[float,Field(le=10000,ge=.001,allow_inf_nan=False)]
+Distance = Annotated[float, Field(le=10000, ge=0.001, allow_inf_nan=False)]
 
 
 @mcp.tool()
-async def create_dovetail_slide(ctx: Context, target_id: ID, rail_mm: Distance=36,
-    carriage_mm: Distance=10, gap_mm: Distance=0.25, collection: Name="Dovetail") -> dict[str,object]:
+async def create_dovetail_slide(
+    ctx: Context,
+    target_id: ID,
+    rail_mm: Distance = 36,
+    carriage_mm: Distance = 10,
+    gap_mm: Distance = 0.25,
+    collection: Name = "Dovetail",
+) -> dict[str, object]:
     """Create two solids in a new collection. The gap is horizontal mm per side. Does not save over the source."""
-    service=session(ctx)
+    service = session(ctx)
     async with service.serial():
-        return await service.create(target_id,rail_mm=rail_mm,carriage_mm=carriage_mm,
-            gap_mm=gap_mm,collection=collection)
+        return await service.create(
+            target_id,
+            rail_mm=rail_mm,
+            carriage_mm=carriage_mm,
+            gap_mm=gap_mm,
+            collection=collection,
+        )
 
 
 @mcp.tool()
-async def sample_linear_motion(ctx: Context, job_id: ID, moving: Part, fixed: Parts,
-    axis: Literal["X","Y","Z","-X","-Y","-Z"]="X",travel_mm: Distance=16,
-    step_mm: Distance=1) -> dict[str,object]:
+async def sample_linear_motion(
+    ctx: Context,
+    job_id: ID,
+    moving: Part,
+    fixed: Parts,
+    axis: Literal["X", "Y", "Z", "-X", "-Y", "-Z"] = "X",
+    travel_mm: Distance = 16,
+    step_mm: Distance = 1,
+) -> dict[str, object]:
     """Check sampled translation. Include every fixed obstacle. No physical fit or continuous clearance guarantee."""
-    service=session(ctx)
+    service = session(ctx)
     async with service.serial():
-        return await service.sample(job_id,moving=moving,fixed=fixed,axis=axis,
-            travel_mm=travel_mm,step_mm=step_mm)
+        return await service.sample(
+            job_id, moving=moving, fixed=fixed, axis=axis, travel_mm=travel_mm, step_mm=step_mm
+        )
+
+
+@mcp.tool()
+async def export_stl(ctx: Context, job_id: ID, folder: Name) -> dict[str, object]:
+    """Release an unchanged, validated job into a new subfolder of the configured output root."""
+    service = session(ctx)
+    async with service.serial():
+        return await service.export(job_id, folder)
 
 
 def main():

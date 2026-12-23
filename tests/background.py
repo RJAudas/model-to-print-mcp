@@ -1,155 +1,184 @@
 """Run in background Blender with factory startup, never in a working file."""
+
 import base64
 import json
-import tempfile
 import sys
+import tempfile
 from pathlib import Path
 
 import bpy
 
 assert bpy.app.background and not bpy.data.filepath
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from blender_print_mcp.blender import core
 
 
 def run(action, **kwargs):
-    encoded=base64.b64encode(json.dumps((action,kwargs)).encode())
-    reply=core.run_request(encoded)
-    assert reply["ok"],reply
+    encoded = base64.b64encode(json.dumps((action, kwargs)).encode())
+    reply = core.run_request(encoded)
+    assert reply["ok"], reply
     return reply["data"]
 
 
 def rejects(action, **kwargs):
     try:
-        run(action,**kwargs)
+        run(action, **kwargs)
     except AssertionError as exc:
-        assert "'ok': False" in str(exc),str(exc)
+        assert "'ok': False" in str(exc), str(exc)
         return
-    raise AssertionError("Expected refusal: "+action)
+    raise AssertionError("Expected refusal: " + action)
 
 
-def cube(name,xyz,dims):
-    bpy.ops.mesh.primitive_cube_add(size=1,location=xyz)
-    ob=bpy.context.object
-    ob.name=name
-    ob.dimensions=dims
+def cube(name, xyz, dims):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=xyz)
+    ob = bpy.context.object
+    ob.name = name
+    ob.dimensions = dims
     bpy.context.view_layer.update()
     return ob
 
 
 def bracket(target):
-    part=cube("Bracket",(40,12,20),(20,12,4))
-    key=core.object_id(part)
-    a=run("check",target=target,ids=[key])
-    assert a["passed"] and a["parts"][key]["dimensions_mm"]==[20,12,4]
-    part.name="Still the same"
-    cube("Ignore me",(90,90,90),(1,1,1))
-    assert run("check",target=target,ids=[key])["parts"][key]["name"]==part.name
-    old={key:a["parts"][key]["fingerprint"]}
-    mod=part.modifiers.new("Bevel","BEVEL")
-    mod.width=.05
+    part = cube("Bracket", (40, 12, 20), (20, 12, 4))
+    key = core.object_id(part)
+    a = run("check", target=target, ids=[key])
+    assert a["passed"] and a["parts"][key]["dimensions_mm"] == [20, 12, 4]
+    part.name = "Still the same"
+    cube("Ignore me", (90, 90, 90), (1, 1, 1))
+    assert run("check", target=target, ids=[key])["parts"][key]["name"] == part.name
+    old = {key: a["parts"][key]["fingerprint"]}
+    mod = part.modifiers.new("Bevel", "BEVEL")
+    mod.width = 0.05
     try:
-        core.snapshot([key],old)
+        core.snapshot([key], old)
     except ValueError:
         pass
     else:
         raise AssertionError("same bounds modifier edit missed")
     part.modifiers.remove(mod)
-    parent=bpy.data.objects.new("Parent",None)
+    parent = bpy.data.objects.new("Parent", None)
     bpy.context.scene.collection.objects.link(parent)
-    part.parent=parent
-    parent.location.x=3
-    assert run("check",target=target,ids=[key])["parts"][key]["fingerprint"]!=old[key]
+    part.parent = parent
+    parent.location.x = 3
+    assert run("check", target=target, ids=[key])["parts"][key]["fingerprint"] != old[key]
     import bmesh
-    bm=bmesh.new()
+
+    bm = bmesh.new()
     bm.from_mesh(part.data)
     bm.faces.remove(next(iter(bm.faces)))
     bm.to_mesh(part.data)
     bm.free()
-    bad=run("check",target=target,ids=[key])
-    assert not bad["passed"] and bad["parts"][key]["issues"]["boundary_edges"]==4
-    bpy.data.objects.remove(part,do_unlink=True)
-    cube("Still the same",(40,12,20),(20,12,4))
-    rejects("check",target=target,ids=[key])
-    s=bpy.context.scene
-    s.unit_settings.scale_length=1
-    rejects("check",target=target,ids=[key])
-    s.unit_settings.scale_length=.001
-    bpy.context.window.scene=bpy.data.scenes.new("Wrong")
-    rejects("check",target=target,ids=[key])
-    bpy.context.window.scene=s
+    bad = run("check", target=target, ids=[key])
+    assert not bad["passed"] and bad["parts"][key]["issues"]["boundary_edges"] == 4
+    bpy.data.objects.remove(part, do_unlink=True)
+    cube("Still the same", (40, 12, 20), (20, 12, 4))
+    rejects("check", target=target, ids=[key])
+    s = bpy.context.scene
+    s.unit_settings.scale_length = 1
+    rejects("check", target=target, ids=[key])
+    s.unit_settings.scale_length = 0.001
+    bpy.context.window.scene = bpy.data.scenes.new("Wrong")
+    rejects("check", target=target, ids=[key])
+    bpy.context.window.scene = s
     print("PASS existing, changed, missing face, replaced, units, scene")
 
 
 def sweep(target, moving, fixed):
-    ids=[moving,*fixed]
-    report=run("check",target=target,ids=ids)
-    assert report["passed"],report
-    expected={i:p["fingerprint"] for i,p in report["parts"].items()}
-    kwargs=dict(target=target,moving=moving,fixed=fixed,axis="X",travel_mm=16,
-        step_mm=1,expected=expected)
-    start=run("inspect")
-    r=run("motion",**kwargs)
-    assert run("inspect")==start
-    assert len(r["samples"])==17
+    ids = [moving, *fixed]
+    report = run("check", target=target, ids=ids)
+    assert report["passed"], report
+    expected = {i: p["fingerprint"] for i, p in report["parts"].items()}
+    kwargs = {
+        "target": target,
+        "moving": moving,
+        "fixed": fixed,
+        "axis": "X",
+        "travel_mm": 16,
+        "step_mm": 1,
+        "expected": expected,
+    }
+    start = run("inspect")
+    r = run("motion", **kwargs)
+    assert run("inspect") == start
+    assert len(r["samples"]) == 17
     return r
 
 
-def slide(target,temp):
-    args=dict(target=target,rail_mm=36,carriage_mm=10,gap_mm=.25,collection="Slide",recovery=temp)
-    r=run("create",**args)
-    assert (Path(temp)/r["recovery"]).exists()
-    assert Path(bpy.data.filepath).name=="fixture.blend"
-    rejects("create",**args)
-    rail,cap=r["rail_id"],r["carriage_id"]
-    assert r["parts"][rail]["dimensions_mm"]==[36,16,6]
-    assert r["parts"][cap]["dimensions_mm"]==[10,14,6.5]
-    clean=sweep(target,cap,[rail])
-    assert clean["passed"],clean
-    stop=core.object_id(cube("Stop",(18.5,5.5,4),(1,1,1)))
-    bad=sweep(target,cap,[rail,stop])
-    assert not bad["passed"] and bad["first_blocked_mm"]==4,bad
-    for i,step in enumerate(bad["samples"]):
-        assert abs(step["overlap_mm3"][stop]-int(4<=i<=13))<1e-4
-        assert step["overlap_mm3"][rail]<1e-4
+def slide(target, temp):
+    args = {
+        "target": target,
+        "rail_mm": 36,
+        "carriage_mm": 10,
+        "gap_mm": 0.25,
+        "collection": "Slide",
+        "recovery": temp,
+    }
+    r = run("create", **args)
+    assert (Path(temp) / r["recovery"]).exists()
+    assert Path(bpy.data.filepath).name == "fixture.blend"
+    rejects("create", **args)
+    rail, cap = r["rail_id"], r["carriage_id"]
+    assert r["parts"][rail]["dimensions_mm"] == [36, 16, 6]
+    assert r["parts"][cap]["dimensions_mm"] == [10, 14, 6.5]
+    clean = sweep(target, cap, [rail])
+    assert clean["passed"], clean
+    out = Path(temp) / "pair"
+    out.mkdir()
+    before = run("inspect")
+    expected = {i: p["fingerprint"] for i, p in clean["parts"].items()}
+    run("stage", target=target, ids=[rail, cap], expected=expected, directory=str(out))
+    assert run("inspect") == before
+    from blender_print_mcp.validation.stl import verify
+
+    for i in (rail, cap):
+        assert verify(out / f"part-{i}.stl", clean["parts"][i])["triangles"] == 28
+    stop = core.object_id(cube("Stop", (18.5, 5.5, 4), (1, 1, 1)))
+    bad = sweep(target, cap, [rail, stop])
+    assert not bad["passed"] and bad["first_blocked_mm"] == 4, bad
+    for i, step in enumerate(bad["samples"]):
+        assert abs(step["overlap_mm3"][stop] - int(4 <= i <= 13)) < 1e-4
+        assert step["overlap_mm3"][rail] < 1e-4
     print("PASS generated, 17 samples, contacts, obstruction, cleanup")
 
 
 def lid(target):
     # Independent existing parts: a hollow open box and a flat sliding cover.
-    verts=[(x,y,z) for z,a in [(0,10),(6,10),(6,9),(1,9)]
-           for x,y in [(-a,-a),(a,-a),(a,a),(-a,a)]]
-    faces=[(3,2,1,0),(12,13,14,15)]
-    for base in (0,4,8):
+    verts = [
+        (x, y, z)
+        for z, a in [(0, 10), (6, 10), (6, 9), (1, 9)]
+        for x, y in [(-a, -a), (a, -a), (a, a), (-a, a)]
+    ]
+    faces = [(3, 2, 1, 0), (12, 13, 14, 15)]
+    for base in (0, 4, 8):
         for i in range(4):
-            a=base+i
-            b=base+(i+1)%4
-            faces.append((a,b,b+4,a+4))
-    data=bpy.data.meshes.new("Existing")
-    data.from_pydata(verts,[],faces)
-    box=bpy.data.objects.new("Box",data)
+            a = base + i
+            b = base + (i + 1) % 4
+            faces.append((a, b, b + 4, a + 4))
+    data = bpy.data.meshes.new("Existing")
+    data.from_pydata(verts, [], faces)
+    box = bpy.data.objects.new("Box", data)
     bpy.context.collection.objects.link(box)
-    top=cube("Lid",(0,0,7),(20,20,1))
-    stop=cube("Lid stop",(13.5,0,7),(1,1,2))
-    fixed=[core.object_id(box),core.object_id(stop)]
-    assert sweep(target,core.object_id(top),fixed)["first_blocked_mm"]==4
-    stop.location.x=80
-    assert sweep(target,core.object_id(top),fixed)["passed"]
+    top = cube("Lid", (0, 0, 7), (20, 20, 1))
+    stop = cube("Lid stop", (13.5, 0, 7), (1, 1, 2))
+    fixed = [core.object_id(box), core.object_id(stop)]
+    assert sweep(target, core.object_id(top), fixed)["first_blocked_mm"] == 4
+    stop.location.x = 80
+    assert sweep(target, core.object_id(top), fixed)["passed"]
     print("PASS existing box, sliding lid, moved stop")
 
 
 def main():
-    scene=bpy.context.scene
-    scene.name="SlideDemo"
-    scene.unit_settings.system="METRIC"
-    scene.unit_settings.scale_length=.001
+    scene = bpy.context.scene
+    scene.name = "SlideDemo"
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.scale_length = 0.001
     with tempfile.TemporaryDirectory() as temp:
-        bpy.ops.wm.save_as_mainfile(filepath=str(Path(temp)/"fixture.blend"))
-        target=run("inspect")["target_id"]
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(temp) / "fixture.blend"))
+        target = run("inspect")["target_id"]
         bracket(target)
         slide(target, temp)
         lid(target)
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     main()

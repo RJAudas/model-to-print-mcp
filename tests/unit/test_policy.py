@@ -1,0 +1,265 @@
+import asyncio
+import struct
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from blender_print_mcp.lab import program, unpack, validate_schema
+from blender_print_mcp.server import mcp
+from blender_print_mcp.validation.session import Session
+from blender_print_mcp.validation.stl import output_path, verify
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.mark.parametrize(
+    "name", ["../file", "f/a", "f\\b", "C:", ".", "NUL", "COM1", "A.", "two words", ""]
+)
+def test_unsafe_names(tmp_path, name):
+    with pytest.raises(ValueError):
+        output_path(tmp_path, name)
+
+
+def test_tool_inventory_and_packaging():
+    tools = run(mcp.list_tools())
+    assert {t.name for t in tools} == {
+        "inspect_scene",
+        "check_mesh",
+        "sample_linear_motion",
+        "export_stl",
+        "create_dovetail_slide",
+    }
+    for t in tools:
+        assert "code" not in t.inputSchema["properties"]
+        assert t.outputSchema is not None
+    example = "a'); this_is_data_only('"
+    src = program("inspect", {"text": example})
+    assert example not in src and "def run_request(" in src
+    compile(src, "worker", "exec")
+    with pytest.raises(RuntimeError):
+        validate_schema(tools)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {},
+        {"status": "error"},
+        {"status": "ok", "result": "x"},
+        {"status": "ok", "result": {"ok": True, "data": "invalid"}},
+    ],
+)
+def test_lab_rejects_invalid_responses(data):
+    with pytest.raises(ConnectionError):
+        unpack(SimpleNamespace(isError=False, structuredContent=data))
+
+
+def test_lab_rejects_transport_errors():
+    with pytest.raises(ConnectionError):
+        unpack(SimpleNamespace(isError=True))
+
+
+class StandIn:
+    def __init__(self):
+        self.fail_motion = True
+        self.calls = []
+        self.truncate = False
+        self.hang = False
+        self.parts = {
+            str(i): {
+                "name": f"Item {i}",
+                "id": str(i),
+                "fingerprint": f"v{i}",
+                "passed": True,
+                "bounds_mm": [[0, 0, 0], [1, 1, 0]],
+                "dimensions_mm": [1, 1, 0],
+                "triangles": 1,
+                "slide": "",
+                "role": "",
+            }
+            for i in range(1, 4)
+        }
+
+    async def call(self, action, **kw):
+        self.calls.append(action)
+        if action == "inspect":
+            return {
+                "pid": 1,
+                "file": "fixture.blend",
+                "scene": "Example",
+                "scene_key": "a" * 32,
+                "target_id": "test",
+                "scale": 0.001,
+                "objects": list(self.parts.values()),
+                "count": 3,
+                "blender": "5.2",
+            }
+        if action == "check":
+            return {"passed": True, "parts": {i: self.parts[i].copy() for i in kw["ids"]}}
+        if action == "motion":
+            blocks = [0, 1 if self.fail_motion else 0, 0]
+            samples = [
+                {"mm": i, "overlap_mm3": {k: v for k in kw["fixed"]}} for i, v in enumerate(blocks)
+            ]
+            return {
+                "passed": not self.fail_motion,
+                "samples": samples,
+                "first_blocked_mm": 1 if self.fail_motion else None,
+                "inconclusive_mm": [],
+                "parts": {k: self.parts[k] for k in kw["expected"]},
+            }
+        if action == "stage":
+            if self.hang:
+                raise TimeoutError()
+            for i in kw["ids"]:
+                path = Path(kw["directory"]) / f"part-{i}.stl"
+                path.write_bytes(b"bad" if i == "2" and self.truncate else TRIANGLE)
+            return {"files": [{"id": i, "name": self.parts[i]["name"]} for i in kw["ids"]]}
+        raise AssertionError(action)
+
+
+TRIANGLE = bytes(80) + struct.pack("<I12fH", 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    monkeypatch.setenv("BLENDER_PRINT_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("BLENDER_PRINT_OUTPUT", str(tmp_path / "out"))
+    s = Session(StandIn())
+    run(s.inspect())
+    return s
+
+
+def job(s):
+    return run(s.check("test", ["1", "2"]))["job_id"]
+
+
+def sample(s, key, fixed=("2", "3"), distance=2):
+    return run(
+        s.sample(key, moving="1", fixed=list(fixed), axis="X", travel_mm=distance, step_mm=1)
+    )
+
+
+def test_block_reconnect_and_recover(service, tmp_path):
+    key = job(service)
+    assert not sample(service, key)["passed"]
+    for s in (service, Session(service.lab)):
+        run(s.inspect())
+        key = job(s)
+        with pytest.raises(ValueError):
+            run(s.export(key, "forbidden"))
+        with pytest.raises(ValueError):
+            sample(s, key, ("2",))
+        with pytest.raises(ValueError):
+            sample(s, key, distance=1)
+        assert not (tmp_path / "out/forbidden").exists()
+    s.lab.fail_motion = False
+    assert sample(s, key)["passed"]
+    batch = run(s.export(key, "valid"))
+    assert len(batch["files"]) == 2
+    with pytest.raises(ValueError):
+        run(s.export(key, "valid"))
+
+
+def test_second_file_failure_rolls_back(service, tmp_path):
+    service.lab.truncate = True
+    with pytest.raises(ValueError):
+        run(service.export(job(service), "failed"))
+    assert not list((tmp_path / "out").iterdir())
+
+
+def test_interrupted_write_no_retry(service):
+    service.lab.hang = True
+    key = job(service)
+    with pytest.raises(RuntimeError, match="unknown"):
+        run(service.export(key, "uncertain"))
+    with pytest.raises(ValueError):
+        run(service.export(key, "uncertain"))
+    assert service.lab.calls.count("stage") == 1
+    assert service.scene is None
+
+
+def test_previous_pass_cannot_survive_failed_recheck(service):
+    key = job(service)
+    service.lab.fail_motion = False
+    assert sample(service, key)["passed"]
+    service.lab.fail_motion = True
+    assert not sample(service, key)["passed"]
+    with pytest.raises(ValueError):
+        run(service.export(key, "recheck"))
+
+
+def test_tampered_binary(tmp_path):
+    path = tmp_path / "fixture.stl"
+    path.write_bytes(TRIANGLE)
+    with pytest.raises(ValueError):
+        verify(
+            path,
+            {"triangles": 1, "bounds_mm": [[0, 0, 0], [20, 3, 0]], "dimensions_mm": [20, 3, 0]},
+        )
+
+
+def test_lost_response_keeps_motion_obligation(service, monkeypatch):
+    key = job(service)
+    original = service.lab.call
+
+    async def disconnect(action, **kw):
+        if action == "check":
+            raise ConnectionError()
+        return await original(action, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.lab, "call", disconnect)
+        with pytest.raises(RuntimeError):
+            sample(service, key)
+    run(service.inspect())
+    with pytest.raises(ValueError, match="motion check"):
+        run(service.export(job(service), "restarted"))
+
+
+def test_inconclusive_and_incomplete_samples(service, monkeypatch):
+    key = job(service)
+    service.lab.fail_motion = False
+    original = service.lab.call
+    for case in ("unknown", "missing"):
+
+        async def malformed(action, case=case, **kw):
+            result = await original(action, **kw)
+            if action == "motion":
+                if case == "missing":
+                    result["samples"].pop()
+                else:
+                    result["samples"][1]["overlap_mm3"]["2"] = None
+            return result
+
+        monkeypatch.setattr(service.lab, "call", malformed)
+        with pytest.raises(ValueError):
+            sample(service, key)
+        with pytest.raises(ValueError):
+            run(service.export(key, "false_pass"))
+
+
+def test_bad_scene_key_is_never_a_filename(service, monkeypatch):
+    original = service.lab.call
+
+    async def invalid(action, **kw):
+        result = await original(action, **kw)
+        result["scene_key"] = "../other"
+        return result
+
+    monkeypatch.setattr(service.lab, "call", invalid)
+    with pytest.raises(ValueError):
+        run(service.inspect())
+
+
+def test_budget_is_bounded(service):
+    key = job(service)
+    with pytest.raises(ValueError, match="512"):
+        sample(service, key, distance=513)
+    assert "motion" not in service.lab.calls
+    with pytest.raises(ValueError):
+        run(service.export(key, "budget"))

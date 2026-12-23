@@ -1,0 +1,324 @@
+"""Session policy and a private journal of required motion checks."""
+
+import asyncio
+import json
+import math
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from filelock import FileLock, Timeout
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def valid_report(parts, ids):
+    require(isinstance(parts, dict) and set(parts) == set(ids), "Incomplete mesh response.")
+    for i, r in parts.items():
+        require(
+            r["id"] == i
+            and isinstance(r["passed"], bool)
+            and r["fingerprint"]
+            and len(r["bounds_mm"]) == 2
+            and len(r["dimensions_mm"]) == 3
+            and r["triangles"] >= 0,
+            "Invalid mesh report.",
+        )
+
+
+def fingerprints(parts):
+    return {k: v["fingerprint"] for k, v in parts.items()}
+
+
+class Session:
+    def __init__(self, lab):
+        self.lab = lab
+        self.gate = asyncio.Lock()
+        self.scene = None
+        self.jobs = {}
+        self.state = Path(
+            os.environ.get("BLENDER_PRINT_STATE", Path.home() / ".blender-print-mcp")
+        ).resolve()
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.lock = FileLock(
+            str(self.state / ("bridge-" + os.getenv("BLENDER_MCP_PORT", "9876") + ".lock"))
+        )
+
+    @asynccontextmanager
+    async def serial(self):
+        async with self.gate:
+            try:
+                with self.lock.acquire(timeout=0):
+                    yield
+            except Timeout as exc:
+                raise ValueError("Another operation is using this Blender instance.") from exc
+
+    async def request(self, action, **args):
+        try:
+            if action != "inspect":
+                require(self.scene, "Inspect the scene first.")
+                args["target"] = self.scene["target_id"]
+            return await self.lab.call(action, **args)
+        except ValueError:
+            raise
+        except BaseException as exc:
+            self.scene = None
+            self.jobs.clear()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            status = (
+                "Write outcome unknown. Do not retry. " if action in ("create", "stage") else ""
+            )
+            raise RuntimeError(status + "Check Lab and inspect again. " + str(exc)) from exc
+
+    async def inspect(self):
+        result = await self.request("inspect")
+        required = {
+            "pid",
+            "target_id",
+            "file",
+            "scene",
+            "scene_key",
+            "scale",
+            "objects",
+            "count",
+            "blender",
+        }
+        require(
+            required <= result.keys()
+            and result["count"] == len(result["objects"])
+            and re.fullmatch("[a-f0-9]{32}", result["scene_key"]),
+            "Invalid inspection response.",
+        )
+        if not self.scene or self.scene["target_id"] != result["target_id"]:
+            self.jobs.clear()
+        self.scene = result
+        return result
+
+    def target(self, target_id):
+        require(
+            self.scene and self.scene["target_id"] == target_id, "Inspect the correct scene first."
+        )
+
+    def job(self, key):
+        require(
+            self.scene and key in self.jobs, "No current job. Inspect and check the parts again."
+        )
+        return self.jobs[key]
+
+    async def check(self, target_id, ids):
+        self.target(target_id)
+        for k, j in list(self.jobs.items()):
+            if set(j["parts"]).intersection(ids):
+                self.jobs.pop(k)
+        report = await self.request("check", ids=ids)
+        parts = report["parts"]
+        valid_report(parts, ids)
+        require(
+            isinstance(report["passed"], bool)
+            and report["passed"] == all(p["passed"] for p in parts.values()),
+            "Inconsistent mesh report.",
+        )
+        if not report["passed"]:
+            return dict(report, job_id=None)
+        key = uuid4().hex
+        self.jobs[key] = {"parts": parts, "exports": ids, "motion": None}
+        return dict(report, job_id=key)
+
+    async def create(self, target_id, **params):
+        self.target(target_id)
+        recovery = self.state / "recovery"
+        recovery.mkdir(exist_ok=True)
+        result = await self.request("create", recovery=str(recovery), **params)
+        valid_report(result["parts"], [result["rail_id"], result["carriage_id"]])
+        return result
+
+    def journal(self):
+        return self.state / (self.scene["scene_key"] + ".json")
+
+    def entries(self):
+        path = self.journal()
+        return json.loads(path.read_text(encoding="utf8")) if path.exists() else []
+
+    def marker(self, part):
+        return {
+            "name": part["name"],
+            "pid": self.scene["pid"],
+            "id": part["id"],
+            "slide": part["slide"],
+            "role": part["role"],
+        }
+
+    def matches(self, part, marker):
+        if marker["slide"]:
+            return (marker["slide"], marker["role"]) == (part["slide"], part["role"])
+        return marker["name"] == part["name"] or (
+            marker["pid"] == self.scene["pid"] and marker["id"] == part["id"]
+        )
+
+    def required(self, job):
+        return [
+            entry
+            for entry in self.entries()
+            if any(
+                self.matches(part, marker)
+                for marker in entry["exports"]
+                for part in job["parts"].values()
+            )
+        ]
+
+    def remember(self, job, parts, request):
+        """Persist requirements, never passing reports. Re-inspection cannot erase them."""
+        moving = request["moving"]
+        fixed = request["fixed"]
+        motion = {k: request[k] for k in ("travel_mm", "step_mm", "axis")}
+        for prev in self.required(job):
+            require(
+                motion == prev["motion"]
+                and self.matches(parts[moving], prev["moving"])
+                and all(any(self.matches(parts[k], m) for k in fixed) for m in prev["fixed"]),
+                "Repeat the original motion and include every recorded obstacle.",
+            )
+        entry = {
+            "exports": [self.marker(p) for p in job["parts"].values()],
+            "motion": motion,
+            "moving": self.marker(parts[moving]),
+            "fixed": [self.marker(parts[k]) for k in fixed],
+            "run": uuid4().hex,
+        }
+        path = self.journal()
+        old = self.entries()
+        overlapping = self.required(job)
+        # Retain required tests for all objects even if a retry exports a subset.
+        for item in overlapping:
+            for obj in item["exports"]:
+                if obj not in entry["exports"]:
+                    entry["exports"].append(obj)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps([e for e in old if e not in overlapping] + [entry]), encoding="utf8"
+        )
+        tmp.replace(path)
+        return entry["run"]
+
+    async def sample(self, job_id, **request):
+        job = self.job(job_id)
+        job["motion"] = None
+        moving = request["moving"]
+        fixed = request["fixed"]
+        participants = [moving, *fixed]
+        require(
+            len(set(participants)) == len(participants)
+            and moving in job["parts"]
+            and set(job["exports"]) <= set(participants),
+            "Check the moving part and include all exports.",
+        )
+        job["motion_requested"] = True
+
+        count = math.ceil(request["travel_mm"] / request["step_mm"])
+        require((count + 1) * len(fixed) <= 512, "At most 512 part comparisons per request.")
+        # Save obligations before geometry evaluation, which itself can disconnect.
+        known = {p["id"]: p for p in self.scene["objects"]}
+        known.update(job["parts"])
+        require(all(k in known for k in participants), "Inspect again to identify every obstacle.")
+        run = self.remember(job, known, request)
+        current = await self.request("check", ids=participants)
+        parts = current["parts"]
+        valid_report(parts, participants)
+        for p in job["parts"].values():
+            if p["slide"]:
+                require(
+                    parts[moving]["slide"] == p["slide"]
+                    and parts[moving]["role"] == "carriage"
+                    and any(
+                        parts[f]["slide"] == p["slide"] and parts[f]["role"] == "rail"
+                        for f in fixed
+                    ),
+                    "Include the original carriage and rail.",
+                )
+        # Refuse an object switch between the inspection and evaluation.
+        require(
+            all(self.matches(parts[k], self.marker(known[k])) for k in participants),
+            "Part identity changed. Inspect again.",
+        )
+        require(
+            current["passed"] is True and all(p["passed"] for p in parts.values()),
+            "Invalid solid in motion request.",
+        )
+        require(
+            all(parts[k]["fingerprint"] == v["fingerprint"] for k, v in job["parts"].items()),
+            "Parts changed. Run check_mesh again.",
+        )
+        result = await self.request("motion", expected=fingerprints(parts), **request)
+        samples = result["samples"]
+        valid_report(result["parts"], participants)
+        require(
+            fingerprints(result["parts"]) == fingerprints(parts) and len(samples) == count + 1,
+            "Incomplete motion result.",
+        )
+        clear = True
+        for i, sample in enumerate(samples):
+            volumes = sample["overlap_mm3"]
+            distance = request["travel_mm"] if i == count else i * request["step_mm"]
+            require(
+                set(volumes) == set(fixed) and sample["mm"] == distance,
+                "Missing motion sample or obstacle.",
+            )
+            for v in volumes.values():
+                if type(v) not in (float, int) or not 0 <= v <= 1e-4:
+                    clear = False
+        if result["passed"] is True:
+            require(
+                clear and not result["inconclusive_mm"] and result["first_blocked_mm"] is None,
+                "Invalid motion summary.",
+            )
+            job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
+        return dict(result, job_id=job_id)
+
+    async def export(self, job_id, folder):
+        import tempfile
+
+        from .stl import output_path, verify
+
+        job = self.job(job_id)
+        parts = job["parts"]
+        checks = fingerprints(parts)
+        requirements = self.required(job)
+        if job.get("motion_requested") or requirements or any(p["slide"] for p in parts.values()):
+            tested = job["motion"]
+            require(
+                tested and len(requirements) == 1 and tested["run"] == requirements[0]["run"],
+                "A complete passing motion check is required.",
+            )
+            checks = tested["fingerprints"]
+        root = Path(os.getenv("BLENDER_PRINT_OUTPUT", ""))
+        require(
+            root.is_absolute() and not str(root).startswith("\\\\"),
+            "Configure an absolute local output folder.",
+        )
+        root.mkdir(parents=True, exist_ok=True)
+        root = root.resolve()
+        output_path(root, folder)
+        ids = job["exports"]
+        verified = []
+        with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as tmp:
+            batch = Path(tmp) / "batch"
+            batch.mkdir()
+            data = await self.request("stage", ids=ids, expected=checks, directory=str(batch))
+            require([rec["id"] for rec in data["files"]] == ids, "Incomplete file set.")
+            require(
+                {p.name for p in batch.iterdir()} == {f"part-{i}.stl" for i in ids},
+                "Unexpected staged content.",
+            )
+            for rec in data["files"]:
+                key = rec["id"]
+                filename = f"part-{key}.stl"
+                metrics = verify(batch / filename, parts[key])
+                verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
+            batch.rename(output_path(root, folder))
+        return {"job_id": job_id, "files": verified}

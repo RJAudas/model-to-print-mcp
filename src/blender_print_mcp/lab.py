@@ -1,4 +1,5 @@
 """Only the bundled Blender program can cross the private Lab connection."""
+
 import asyncio
 import base64
 import json
@@ -17,9 +18,7 @@ def program(action, payload):
     data = json.dumps([action, payload], allow_nan=False).encode()
     encoded = base64.b64encode(data).decode("ascii")
     folder = files("blender_print_mcp.blender")
-    source = "\n".join(f.read_text(encoding="utf8") for f in sorted(
-        folder.iterdir(), key=lambda p: p.name
-    ) if f.name.endswith(".py") and f.name != "__init__.py")
+    source = folder.joinpath("core.py").read_text(encoding="utf8")
     return source + "\nresult = run_request('" + encoded + "')\n"
 
 
@@ -27,8 +26,9 @@ def validate_schema(tools):
     for tool in tools:
         if tool.name == LIVE_TOOL:
             schema = tool.inputSchema
-            if (schema.get("properties", {}).get("code", {}).get("type") == "string"
-                    and schema.get("required") == ["code"]):
+            if schema.get("properties", {}).get("code", {}).get("type") == "string" and schema.get(
+                "required"
+            ) == ["code"]:
                 return
     raise RuntimeError("Incompatible Lab live tool. Check the pinned server and add-on.")
 
@@ -65,8 +65,10 @@ async def connect():
     exe = Path(os.environ["BLENDER_LAB_EXE"])
     if not exe.is_absolute() or not exe.is_file():
         raise RuntimeError("BLENDER_LAB_EXE must point to the Lab server executable.")
-    env = {"BLENDER_MCP_HOST": "127.0.0.1",
-           "BLENDER_MCP_PORT": str(int(os.getenv("BLENDER_MCP_PORT", "9876")))}
+    env = {
+        "BLENDER_MCP_HOST": "127.0.0.1",
+        "BLENDER_MCP_PORT": str(int(os.getenv("BLENDER_MCP_PORT", "9876"))),
+    }
     params = StdioServerParameters(command=str(exe), env=env)
     async with stdio_client(params) as (rx, tx), ClientSession(rx, tx) as session:
         async with asyncio.timeout(20):

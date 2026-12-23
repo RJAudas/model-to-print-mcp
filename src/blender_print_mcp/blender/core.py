@@ -1,18 +1,17 @@
 """This module runs in Blender, both interactively and during geometry tests."""
+
 import base64
 import hashlib
 import json
-import os
-from pathlib import Path
-
 import math
+import os
 import time
 import uuid
-import struct
 from contextlib import contextmanager
+from pathlib import Path
 
-import bpy
 import bmesh
+import bpy
 from mathutils import Vector
 
 
@@ -26,12 +25,22 @@ def identity():
     units = s.unit_settings
     path = os.path.normcase(os.path.realpath(bpy.data.filepath)) if bpy.data.filepath else ""
     scene_key = token(path, s.name)
-    target = token(scene_key, os.getpid(), s.session_uid, c.view_layer.name,
-                   units.system, units.scale_length)
-    return {"target_id": target, "scene_key": scene_key, "pid": os.getpid(),
-            "file": path, "scene": s.name, "view_layer": c.view_layer.name,
-            "mode": c.mode, "system": units.system, "scale": units.scale_length,
-            "blender": bpy.app.version_string, "background": bpy.app.background}
+    target = token(
+        scene_key, os.getpid(), s.session_uid, c.view_layer.name, units.system, units.scale_length
+    )
+    return {
+        "target_id": target,
+        "scene_key": scene_key,
+        "pid": os.getpid(),
+        "file": path,
+        "scene": s.name,
+        "view_layer": c.view_layer.name,
+        "mode": c.mode,
+        "system": units.system,
+        "scale": units.scale_length,
+        "blender": bpy.app.version_string,
+        "background": bpy.app.background,
+    }
 
 
 def check_target(target):
@@ -54,12 +63,23 @@ def object_id(obj):
 def inspect():
     info = identity()
     layer = bpy.context.view_layer
+    graph = bpy.context.evaluated_depsgraph_get()
     objects = []
     for obj in layer.objects:
         factor = info["scale"] * 1000 if info["system"] == "METRIC" else None
-        objects.append({"id": object_id(obj), "name": obj.name, "type": obj.type,
-                        "selected": obj.select_get(view_layer=layer),
-                        "dimensions_mm": world_dimensions(obj, factor) if factor else None})
+        objects.append(
+            {
+                "id": object_id(obj),
+                "name": obj.name,
+                "type": obj.type,
+                "selected": obj.select_get(view_layer=layer),
+                "dimensions_mm": world_dimensions(obj.evaluated_get(graph), factor)
+                if factor
+                else None,
+                "slide": obj.get("print_slide_id", ""),
+                "role": obj.get("print_slide_role", ""),
+            }
+        )
     return dict(info, objects=objects, count=len(objects))
 
 
@@ -79,8 +99,11 @@ def run_request(encoded):
 def world_dimensions(obj, factor):
     if obj.type != "MESH":
         return None
-    points = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
-    return [round((max(axis)-min(axis))*factor, 6) for axis in zip(*points)]
+    if not obj.data.vertices:
+        return None
+    matrix = obj.matrix_world
+    lo, hi = bounds([matrix @ v.co for v in obj.data.vertices])
+    return [round((b - a) * factor, 5) for a, b in zip(lo, hi)]
 
 
 def resolve(ids):
@@ -90,7 +113,13 @@ def resolve(ids):
         raise ValueError("Missing, duplicate or replaced part. Inspect again.")
     chosen = [objects[i] for i in ids]
     for o in chosen:
-        if o.type != 'MESH' or o.library or o.data.library or o.is_instancer or o.instance_type != "NONE":
+        if (
+            o.type != "MESH"
+            or o.library
+            or o.data.library
+            or o.is_instancer
+            or o.instance_type != "NONE"
+        ):
             raise ValueError(f"{o.name}: choose a local mesh without instances.")
     return chosen
 
@@ -113,8 +142,8 @@ def components(bm):
 
 def bounds(points):
     if not points:
-        return [[0.0]*3, [0.0]*3]
-    return [[fn(axis) for axis in zip(*points)] for fn in (min,max)]
+        return [[0.0] * 3, [0.0] * 3]
+    return [[fn(axis) for axis in zip(*points)] for fn in (min, max)]
 
 
 def measure(obj, graph):
@@ -144,110 +173,138 @@ def measure(obj, graph):
         }
         count = components(bm)
         digest = token(vertices, faces, triangles, [tuple(row) for row in matrix])
-        report = {"id":object_id(obj), "name":obj.name, "fingerprint":digest,
-            "bounds_mm":[lo,hi], "dimensions_mm":[b-a for a,b in zip(lo,hi)],
-            "volume_mm3":volume, "components":count, "issues":issues,
-            "triangles":len(triangles), "slide":obj.get("print_slide_id", ""),
-            "role":obj.get("print_slide_role",""),
-            "passed":bool(triangles) and volume>1e-7 and count==1 and not any(issues.values())}
-        return report,(vertices,faces,triangles)
+        report = {
+            "id": object_id(obj),
+            "name": obj.name,
+            "fingerprint": digest,
+            "bounds_mm": [lo, hi],
+            "dimensions_mm": [b - a for a, b in zip(lo, hi)],
+            "volume_mm3": volume,
+            "components": count,
+            "issues": issues,
+            "triangles": len(triangles),
+            "slide": obj.get("print_slide_id", ""),
+            "role": obj.get("print_slide_role", ""),
+            "passed": bool(triangles) and volume > 1e-7 and count == 1 and not any(issues.values()),
+        }
+        return report, (vertices, faces, triangles)
     finally:
         bm.free()
         evaluated.to_mesh_clear()
 
 
 def snapshot(ids, expected=None):
-    objects=resolve(ids)
-    graph=bpy.context.evaluated_depsgraph_get()
-    parts={}
-    shapes={}
+    objects = resolve(ids)
+    graph = bpy.context.evaluated_depsgraph_get()
+    parts = {}
+    shapes = {}
     for obj in objects:
-        key=object_id(obj)
-        parts[key],shapes[key]=measure(obj, graph)
+        key = object_id(obj)
+        parts[key], shapes[key] = measure(obj, graph)
     if expected is not None:
         for key, prior in expected.items():
             if key not in parts or parts[key]["fingerprint"] != prior or not parts[key]["passed"]:
                 raise ValueError("Stale or invalid part. Repeat mesh and required motion checks.")
-    return parts,shapes
+    return parts, shapes
 
 
 def check(ids):
-    reports,_=snapshot(ids)
-    return {"parts":reports, "passed":all(r["passed"] for r in reports.values()),
-            "untested":["self-intersections","wall thickness","clearance","printed fit"]}
+    reports, _ = snapshot(ids)
+    return {
+        "parts": reports,
+        "passed": all(r["passed"] for r in reports.values()),
+        "untested": ["self-intersections", "wall thickness", "clearance", "printed fit"],
+    }
 
 
 def operations():
-    return {"check":check,"create":create,"motion":motion}
+    return {"check": check, "create": create, "motion": motion, "stage": stage}
 
 
-
-def prism(profile,x0,length):
-    n=len(profile)
-    vertices=[(x,y,z) for x in (x0,x0+length) for y,z in profile]
-    faces=[tuple(reversed(range(n))),tuple(range(n,2*n))]
+def prism(profile, x0, length):
+    n = len(profile)
+    vertices = [(x, y, z) for x in (x0, x0 + length) for y, z in profile]
+    faces = [tuple(reversed(range(n))), tuple(range(n, 2 * n))]
     for i in range(n):
-        j=(i+1)%n
-        faces.append((i,j,n+j,n+i))
-    return vertices,faces
+        j = (i + 1) % n
+        faces.append((i, j, n + j, n + i))
+    return vertices, faces
 
 
-def new_object(name,collection,vertices,faces):
-    mesh=bpy.data.meshes.new(name)
-    obj=None
+def new_object(name, collection, vertices, faces):
+    mesh = bpy.data.meshes.new(name)
+    obj = None
     try:
-        mesh.from_pydata(vertices,[],faces)
+        mesh.from_pydata(vertices, [], faces)
         mesh.update()
-        obj=bpy.data.objects.new(name,mesh)
+        obj = bpy.data.objects.new(name, mesh)
         collection.objects.link(obj)
         return obj
     except Exception:
         if obj is not None:
-            bpy.data.objects.remove(obj,do_unlink=True)
+            bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.meshes.remove(mesh)
         raise
 
 
 def remove_object(obj):
-    data=obj.data
-    bpy.data.objects.remove(obj,do_unlink=True)
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
     if not data.users:
         bpy.data.meshes.remove(data)
 
 
-def create(rail_mm,carriage_mm,gap_mm,collection,recovery):
-    if not (1<=carriage_mm and carriage_mm+5<=rail_mm<=1000 and .01<=gap_mm<=1):
+def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
+    if not (1 <= carriage_mm and carriage_mm + 5 <= rail_mm <= 1000 and 0.01 <= gap_mm <= 1):
         raise ValueError("Use a 0.01–1 mm gap and leave 5 mm of rail before the carriage.")
     if bpy.data.collections.get(collection):
         raise ValueError("Collection exists. Choose a new name.")
-    key=uuid.uuid4().hex
-    backup=Path(recovery)/("before-slide-"+key+".blend")
+    key = uuid.uuid4().hex
+    backup = Path(recovery) / ("before-slide-" + key + ".blend")
     if backup.exists() or "FINISHED" not in bpy.ops.wm.save_as_mainfile(
-            filepath=str(backup),copy=True,check_existing=False):
+        filepath=str(backup), copy=True, check_existing=False
+    ):
         raise ValueError("Recovery copy failed. No parts created.")
     # At a common Z the rail flank is y = 3 + (z-2)/2. Offset it horizontally.
-    bottom=2+gap_mm
-    top=6+gap_mm
-    narrow=3+1.5*gap_mm
-    wide=5+1.5*gap_mm
-    rail=[(-8,0),(8,0),(8,2),(3,2),(5,6),(-5,6),(-3,2),(-8,2)]
-    cap=[(-7,bottom),(-narrow,bottom),(-wide,top),(wide,top),(narrow,bottom),
-         (7,bottom),(7,bottom+6.5),(-7,bottom+6.5)]
-    group=bpy.data.collections.new(collection)
-    added=[]
+    bottom = 2 + gap_mm
+    top = 6 + gap_mm
+    narrow = 3 + 1.5 * gap_mm
+    wide = 5 + 1.5 * gap_mm
+    rail = [(-8, 0), (8, 0), (8, 2), (3, 2), (5, 6), (-5, 6), (-3, 2), (-8, 2)]
+    cap = [
+        (-7, bottom),
+        (-narrow, bottom),
+        (-wide, top),
+        (wide, top),
+        (narrow, bottom),
+        (7, bottom),
+        (7, bottom + 6.5),
+        (-7, bottom + 6.5),
+    ]
+    group = bpy.data.collections.new(collection)
+    added = []
     try:
         bpy.context.scene.collection.children.link(group)
-        for role,profile,x,length in (("rail",rail,0,rail_mm),("carriage",cap,5,carriage_mm)):
-            obj=new_object(collection+"-"+role,group,*prism(profile,x,length))
+        for role, profile, x, length in (
+            ("rail", rail, 0, rail_mm),
+            ("carriage", cap, 5, carriage_mm),
+        ):
+            obj = new_object(collection + "-" + role, group, *prism(profile, x, length))
             added.append(obj)
-            obj["print_slide_id"]=key
-            obj["print_slide_role"]=role
-        ids=[object_id(o) for o in added]
-        info=check(ids)
+            obj["print_slide_id"] = key
+            obj["print_slide_role"] = role
+        ids = [object_id(o) for o in added]
+        info = check(ids)
         if not info["passed"]:
             raise ValueError("Generated solids failed mesh checks.")
-        return {"collection":group.name,"rail_id":ids[0],"carriage_id":ids[1],
-                "gap_mm":gap_mm,"parts":info["parts"],"recovery":backup.name}
+        return {
+            "collection": group.name,
+            "rail_id": ids[0],
+            "carriage_id": ids[1],
+            "gap_mm": gap_mm,
+            "parts": info["parts"],
+            "recovery": backup.name,
+        }
     except Exception:
         for obj in added:
             remove_object(obj)
@@ -257,32 +314,32 @@ def create(rail_mm,carriage_mm,gap_mm,collection,recovery):
 
 @contextmanager
 def temporary_solids(shapes):
-    scratch={}
+    scratch = {}
     try:
-        for k,(vertices,faces,_) in shapes.items():
-            scratch[k]=new_object("_print_test",bpy.context.scene.collection,vertices,faces)
+        for k, (vertices, faces, _) in shapes.items():
+            scratch[k] = new_object("_print_test", bpy.context.scene.collection, vertices, faces)
         yield scratch
     finally:
         for obj in scratch.values():
             remove_object(obj)
 
 
-def overlap(mover,stop):
-    modifier=mover.modifiers.new("Print intersection","BOOLEAN")
+def overlap(mover, stop):
+    modifier = mover.modifiers.new("Print intersection", "BOOLEAN")
     try:
-        modifier.operation="INTERSECT"
-        modifier.solver="EXACT"
-        modifier.object=stop
-        graph=bpy.context.evaluated_depsgraph_get()
-        result=mover.evaluated_get(graph)
-        bm=bmesh.new()
+        modifier.operation = "INTERSECT"
+        modifier.solver = "EXACT"
+        modifier.object = stop
+        graph = bpy.context.evaluated_depsgraph_get()
+        result = mover.evaluated_get(graph)
+        bm = bmesh.new()
         try:
             bm.from_mesh(result.data)
             if not bm.faces:
                 return 0.0
             if any(not e.is_manifold for e in bm.edges):
                 return None
-            vol=abs(bm.calc_volume(signed=True))
+            vol = abs(bm.calc_volume(signed=True))
             return vol if math.isfinite(vol) else None
         finally:
             bm.free()
@@ -290,38 +347,83 @@ def overlap(mover,stop):
         mover.modifiers.remove(modifier)
 
 
-def motion(moving,fixed,axis,travel_mm,step_mm,expected):
-    ids=[moving,*fixed]
-    reports,shapes=snapshot(ids,expected)
+def motion(moving, fixed, axis, travel_mm, step_mm, expected):
+    ids = [moving, *fixed]
+    reports, shapes = snapshot(ids, expected)
     if not all(r["passed"] for r in reports.values()):
         raise ValueError("Each obstacle must also be a closed valid mesh.")
-    count=math.ceil(travel_mm/step_mm)
-    if (count+1)*len(fixed)>512:
+    count = math.ceil(travel_mm / step_mm)
+    if (count + 1) * len(fixed) > 512:
         raise ValueError("Reduce the work to 512 or fewer pair comparisons.")
-    vector=Vector((0,0,0))
-    vector["XYZ".index(axis[-1])]=-1 if axis.startswith("-") else 1
-    samples=[]
-    first=None
-    peak=0.0
-    uncertain=[]
-    end=time.monotonic()+50
+    vector = Vector((0, 0, 0))
+    vector["XYZ".index(axis[-1])] = -1 if axis.startswith("-") else 1
+    samples = []
+    first = None
+    peak = 0.0
+    uncertain = []
+    end = time.monotonic() + 50
     with temporary_solids(shapes) as objects:
-        for i in range(count+1):
-            distance=travel_mm if i==count else i*step_mm
-            objects[moving].location=vector*distance
-            volumes={}
+        for i in range(count + 1):
+            distance = travel_mm if i == count else i * step_mm
+            objects[moving].location = vector * distance
+            volumes = {}
             for obstacle in fixed:
-                if time.monotonic()>end:
+                if time.monotonic() > end:
                     raise ValueError("Motion timed out. No passing report.")
-                volumes[obstacle]=overlap(objects[moving],objects[obstacle])
+                volumes[obstacle] = overlap(objects[moving], objects[obstacle])
             if None in volumes.values():
                 uncertain.append(distance)
-            positive=max((v for v in volumes.values() if v is not None),default=0)
-            peak=max(peak,positive)
-            if positive>1e-4 and first is None:
-                first=distance
-            samples.append({"mm":distance,"overlap_mm3":volumes})
-    return {"parts":reports,"samples":samples,"first_blocked_mm":first,"peak_mm3":peak,
-            "inconclusive_mm":uncertain,"passed":first is None and not uncertain,
-            "scope":"Sampled volume only. Clearance, retention and physical fit untested."}
+            positive = max((v for v in volumes.values() if v is not None), default=0)
+            peak = max(peak, positive)
+            if positive > 1e-4 and first is None:
+                first = distance
+            samples.append({"mm": distance, "overlap_mm3": volumes})
+    return {
+        "parts": reports,
+        "samples": samples,
+        "first_blocked_mm": first,
+        "peak_mm3": peak,
+        "inconclusive_mm": uncertain,
+        "passed": first is None and not uncertain,
+        "scope": "Sampled volume only. Clearance, retention and physical fit untested.",
+    }
 
+
+def stage(ids, expected, directory):
+    """Freeze evaluated viewport geometry. No selection, unit or render dependencies."""
+    parts, shapes = snapshot(list(expected), expected)
+    output = Path(directory)
+    if not output.is_dir() or any(output.iterdir()):
+        raise ValueError("Invalid staging directory.")
+    records = []
+    for key in ids:
+        vertices, _faces, triangles = shapes[key]
+        # Triangulate exactly as the evaluated viewport did.
+        group = bpy.data.collections.new("_print_staging")
+        obj = None
+        try:
+            bpy.context.scene.collection.children.link(group)
+            obj = new_object("_part", group, vertices, triangles)
+            bpy.context.view_layer.update()
+            path = output / ("part-" + key + ".stl")
+            result = bpy.ops.wm.stl_export(
+                filepath=str(path),
+                check_existing=False,
+                collection=group.name,
+                export_selected_objects=False,
+                apply_modifiers=False,
+                evaluation_mode="DAG_EVAL_VIEWPORT",
+                ascii_format=False,
+                use_scene_unit=False,
+                global_scale=1.0,
+                forward_axis="Y",
+                up_axis="Z",
+            )
+            if "FINISHED" not in result:
+                raise ValueError("STL export did not complete.")
+            records.append({"id": key, "name": parts[key]["name"]})
+        finally:
+            if obj is not None:
+                remove_object(obj)
+            bpy.data.collections.remove(group)
+    return {"files": records}
