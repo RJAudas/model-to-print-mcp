@@ -19,7 +19,7 @@ Model to Print has [five public MCP calls](tools.md). The [optional maker skill]
 - **Lab** assumes direct use of [Blender Lab MCP 1.0.3](../NOTICE.md), including object summaries and Python execution. Model to Print uses that same bridge internally.
 - **High** means avoiding a substantial implementation or integration. **Medium** means avoiding several setup, calculation or verification steps. **Low** means a small convenience. These are qualitative estimates of effort for equivalent work. They cannot be added together or converted into minutes.
 
-The comparisons below cover the current implementation. The [roadmap](roadmap.md) describes proposed work separately.
+The comparisons below cover the current implementation. The [prioritized backlog](https://github.com/RJAudas/model-to-print-mcp/issues/30) tracks proposed work.
 
 ## Design and measurement
 
@@ -58,7 +58,7 @@ All the following features run through [`export_stl`](tools.md#export). Rows mar
 | Try a different seam | Studio | When applicable, retry once with a rear seam on a private copy and repeat the slice checks. Review the resulting seam for finish. | Medium | Medium |
 | Withhold incomplete batches | Built in | Stage files together and release them only after all required checks pass. A failed slice or stale job leaves no partial handoff. | High | High |
 
-See [print orientation and wall continuity](print-orientation.md) for profile limits, bend coverage and the reference sample's calibration. The [roadmap](roadmap.md) records a known coordinate issue in multi-plate wall verification.
+See [print orientation and wall continuity](print-orientation.md) for profile limits, bend coverage and the reference sample's calibration. A [coordinate mismatch between project and plate positions](https://github.com/RJAudas/model-to-print-mcp/issues/29) can cause a false wall failure on multi-plate projects.
 
 ## What the optional skill adds
 

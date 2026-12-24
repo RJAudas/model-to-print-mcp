@@ -6,7 +6,7 @@ A maker should be able to describe how a part needs to work without knowing whic
 
 **Early development.** The local Model Context Protocol (MCP) server works with Blender and, optionally, Bambu Studio. It measures and checks existing meshes, generates one family of dovetail slides and prepares print files. Agents can build other shapes with their own modeling code. The server sends nothing to a printer.
 
-[Windows setup](docs/windows.md) · [Feature comparison](docs/feature-comparison.md) · [Tool reference](docs/tools.md) · [Roadmap](docs/roadmap.md)
+[Windows setup](docs/windows.md) · [Feature comparison](docs/feature-comparison.md) · [Tool reference](docs/tools.md) · [Prioritized backlog](https://github.com/RJAudas/model-to-print-mcp/issues/30)
 
 ## For makers
 
@@ -66,4 +66,4 @@ The server has no automatic mesh repair, screw-motion test or physical strength 
 
 A useful change helps an agent make a better first choice, diagnose a specific failure or avoid repeating a known mistake across designs. Track first-attempt results, design revisions, slice retries, time to a verified handoff and first-print fit. Count a correctly refused export separately from a finished part. Lines of Python and MCP call counts alone cannot tell us whether a maker saved an iteration.
 
-See the [roadmap priorities](docs/roadmap.md#current-priorities), [testing guide](docs/testing.md) and [architecture](docs/architecture.md) for how to contribute and evaluate changes.
+Choose an open issue from the [prioritized backlog](https://github.com/RJAudas/model-to-print-mcp/issues/30). See the [testing guide](docs/testing.md) and [architecture](docs/architecture.md) for how to contribute and evaluate changes.
