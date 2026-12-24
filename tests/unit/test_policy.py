@@ -1,14 +1,18 @@
 import asyncio
+import json
 import struct
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from wall_case import companion, gcode, project
 
 from model_to_print_mcp.lab import program, unpack, validate_schema
 from model_to_print_mcp.server import mcp
+from model_to_print_mcp.validation.placement import UnverifiedPlacement
 from model_to_print_mcp.validation.session import Session
 from model_to_print_mcp.validation.stl import output_path, verify
+from model_to_print_mcp.validation.walls import InterruptedWall
 
 
 def run(coro):
@@ -283,6 +287,71 @@ def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Slice failed"):
         run(service.export(job(service), "failed"))
     assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize(
+    "fault", ["uncertain", "interrupted", "missing_retry", "recovered", "first", "missing_id"]
+)
+def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, fault):
+    """Run the real exporter, with only geometry staging and the Studio executable simulated."""
+    binary = tmp_path / "studio.exe"
+    binary.touch()
+    (tmp_path / "process.json").write_text('{"type":"process"}')
+    monkeypatch.setenv("MODEL_TO_PRINT_STUDIO", str(binary))
+    monkeypatch.setenv("MODEL_TO_PRINT_PROFILES", str(tmp_path))
+    attempts = []
+
+    def simulate(studio, work, output, args, deadline):
+        output.mkdir()
+        p = project(output, 2, studio=True)
+        target = output / args[args.index("--export-3mf") + 1]
+        if output.name == "draft":
+            (output / "slice.3mf").rename(target)
+            return
+        attempts.append(output.name)
+        assert target == output / "slice.3mf"
+        if output.name == "rear" and fault == "missing_retry":
+            target.unlink()
+            return
+        if output.name == "reopen" or fault == "interrupted":
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+        boxes = {"plate_2": [6, 20, 26, 32]} if fault == "uncertain" else None
+        if fault == "first":
+            boxes = {"plate_1": [6, 16, 32, 36]}
+            (output / "plate_2.gcode").unlink()
+        if fault == "missing_id":
+            result = output / "result.json"
+            data = json.loads(result.read_bytes())
+            del data["sliced_plates"][1]["objects"][0]["name"]
+            result.write_text(json.dumps(data))
+        companion(p, boxes=boxes, studio=True)
+
+    def orient(*args, **kwargs):
+        return {
+            "dimensions_mm": [16, 12, 0.8],
+            "triangles": 12,
+            "orientation": {"roots_checked": True},
+        }
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    monkeypatch.setattr("model_to_print_mcp.validation.orientation.orient", orient)
+    key = job(service)
+    if fault == "recovered":
+        result = run(service.export(key, "pair"))
+        assert result["studio_project"]["seam_adjusted"]
+        assert (tmp_path / "out/pair/pair.3mf").exists()
+        assert not (tmp_path / "out/pair/slice.3mf").exists()
+    else:
+        error = InterruptedWall if fault == "interrupted" else UnverifiedPlacement
+        msg = (
+            "Plate 2, part-2.stl" if fault in ("uncertain", "missing_id") else "Plate 1, part-1.stl"
+        )
+        with pytest.raises(error, match=msg):
+            run(service.export(key, "pair"))
+        assert not list((tmp_path / "out").iterdir())
+    assert attempts == (
+        ["reopen", "rear"] if fault in ("interrupted", "missing_retry", "recovered") else ["reopen"]
+    )
 
 
 @pytest.mark.parametrize("changed", ["1", "3"])

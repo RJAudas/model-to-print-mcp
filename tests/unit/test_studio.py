@@ -1,4 +1,3 @@
-import json
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -47,9 +46,8 @@ def test_reopen_checks_all_plates(tmp_path, fault):
         plates[-1]["objects"] = []
     if fault == "pose":
         box.update(depth=7, height=4)
-    (tmp_path / "result.json").write_text(json.dumps({"return_code": 0, "sliced_plates": plates}))
     if fault == "none":
-        assert validate_slice(tmp_path, records) == 2
+        assert list(validate_slice(tmp_path, records, plates)) == plates
     else:
         with pytest.raises(ValueError):
-            validate_slice(tmp_path, records)
+            list(validate_slice(tmp_path, records, plates))

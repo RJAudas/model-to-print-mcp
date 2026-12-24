@@ -1,0 +1,113 @@
+"""Small Studio fixtures with independent project and plate coordinate systems."""
+
+import json
+from zipfile import ZipFile
+
+PROFILE = [(0, 0), (16, 0), (16, 3), (3, 3), (3, 12), (0, 12)]
+
+
+def project(folder, plates=1, *, origins=None, count=4, studio=False):
+    origins = origins or [(0, 0), (218.75, -76.125)][:plates]
+    path = folder / "part.3mf"
+    height = count * 0.2
+    vertices = "".join(
+        f'<vertex x="{x}" y="{y}" z="{z}"/>' for z in (0, height) for x, y in PROFILE
+    )
+    sides = []
+    for i in range(6):
+        j = (i + 1) % 6
+        sides.extend([(i, j, j + 6), (i, j + 6, i + 6)])
+    triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in sides)
+    items = objects = ""
+    config = "<config>"
+    sliced = []
+    for i, (x, y) in enumerate(origins, 1):
+        name = f"part-{i}.stl" if studio else "angle"
+        items += f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {x + 10} {y + 20} 0"/>'
+        objects += f"""<object id="{i}"><mesh>
+            <vertices>{vertices}</vertices><triangles>{triangles}</triangles>
+            </mesh></object>"""
+        config += f'<object id="{i}"><metadata key="name" value="{name}"/></object>'
+        config += f"""<plate><metadata key="plater_id" value="{i}"/><model_instance>
+            <metadata key="object_id" value="{i}"/><metadata key="instance_id" value="0"/>
+            <metadata key="identify_id" value="17"/></model_instance></plate>"""
+        box = {"x": 10 + x, "y": 20 + y, "z": 0, "width": 16, "depth": 12, "height": height}
+        sliced.append(
+            {
+                "id": i,
+                "warning_message": "",
+                "objects": [{"name": name, "id": 93, "bbox": box, "triangle_count": 12}],
+            }
+        )
+        (folder / f"plate_{i}.gcode").write_text(gcode(count=count) + f"\n; plate {i}")
+    with ZipFile(path, "x") as z:
+        z.writestr(
+            "3D/3dmodel.model",
+            f"<model><resources>{objects}</resources><build>{items}</build></model>",
+        )
+        z.writestr("Metadata/model_settings.config", config + "</config>")
+        z.writestr(
+            "Metadata/project_settings.config",
+            json.dumps(
+                {
+                    "nozzle_diameter": ["0.4"],
+                    "from": "project",
+                    "filament_settings_id": ["PLA"],
+                    "printer_settings_id": "Test",
+                    "print_settings_id": "Test process",
+                    "seam_position": "aligned",
+                }
+            ),
+        )
+    (folder / "result.json").write_text(json.dumps({"return_code": 0, "sliced_plates": sliced}))
+    companion(path, studio=studio)
+    return path
+
+
+def companion(path, *, boxes=None, alter=None, studio=False):
+    with ZipFile(path) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    for f in path.parent.glob("plate_*.gcode"):
+        files["Metadata/" + f.name] = f.read_bytes()
+        box = (boxes or {}).get(f.stem, [10, 20, 26, 32])
+        part = "part-" + f.stem.split("_")[1] + ".stl" if studio else "angle"
+        files[f"Metadata/{f.stem}.json"] = json.dumps(
+            {"bbox_objects": [{"id": 34, "name": part, "bbox": box}]}
+        ).encode()
+    if alter:
+        alter(files)
+    with ZipFile(path.parent / "slice.3mf", "w") as z:
+        for name, payload in files.items():
+            z.writestr(name, payload)
+
+
+def gcode(interrupt="", affected=2, *, count=4):
+    lines = [f"; total layer number: {count}", "; wall_generator = arachne", "G90", "M83"]
+    for i in range(1, count + 1):
+        lines.extend(
+            [
+                "; CHANGE_LAYER",
+                f"; Z_HEIGHT: {i * 0.2}",
+                "; LAYER_HEIGHT: 0.2",
+                "; OBJECT_ID: 17",
+                "; FEATURE: Outer wall",
+                "; LINE_WIDTH: 0.4",
+                "G1 X10.2 Y31.8",
+                "G1 X10.2 Y20.2 E.2",
+                "G1 X25.8 E.2",
+                "G1 Y22.8 E.2",
+                "G1 X12.8 Y31.8",
+                "G1 X10.2 E.2",
+                "G1 X16 Y22.8",
+                "G1 X12.8 Y22.8 E.2",
+                "G1 Y26 E.2",
+                "; FEATURE: Inner wall",
+                "G1 X16 Y22.4",
+                "G1 X12.4 Y22.4 E.2",
+                interrupt if i == affected else "",
+                "G1 Y26 E.2",
+                "; FEATURE: Bridge",
+                "; LAYER_HEIGHT: 0.4",
+            ]
+        )
+    return "\n".join(lines)

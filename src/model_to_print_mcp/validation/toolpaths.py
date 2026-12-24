@@ -15,6 +15,7 @@ class Layer:
     top: float = 0
     height: float = 0
     runs: dict = field(default_factory=lambda: defaultdict(list))
+    outer_segments: dict = field(default_factory=lambda: defaultdict(list))
 
     @property
     def middle(self):
@@ -45,10 +46,12 @@ def layers(lines, labels):
     """Layer/object boundaries and non-extruding moves must never join two paths."""
     layer = None
     label = feature = run = None
+    outer_label = None
     point = (None, None)
     relative_e = wiping = False
     absolute_xy = True
     count = 0
+    width = None
     for raw in lines:
         line = raw.strip()
         if line.startswith("; total layer number:"):
@@ -61,6 +64,8 @@ def layers(lines, labels):
             wiping = False
         elif layer and line.startswith("; Z_HEIGHT:"):
             layer.top = float(line.split(":")[-1])
+        elif line.startswith("; LINE_WIDTH:"):
+            width = float(line.split(":")[-1])
         # Studio also emits local height changes for bridges and support.
         elif layer and not layer.height and line.startswith("; LAYER_HEIGHT:"):
             layer.height = float(line.split(":")[-1])
@@ -68,11 +73,15 @@ def layers(lines, labels):
             label = line.rsplit(":", 1)[-1].strip()
             if label not in labels:
                 raise ValueError(f"Unmapped Studio object label {label}.")
+            if label != outer_label:
+                outer_label = None
             feature = run = None
         elif line.startswith("; stop printing object"):
             label = feature = run = None
+            outer_label = None
         elif line.startswith("; FEATURE:"):
             feature = line[11:]
+            outer_label = label if feature == "Outer wall" else None
             run = None
         elif line.startswith(("; WIPE_START", "; WIPE_END")):
             wiping = line.startswith("; WIPE_START")
@@ -94,6 +103,23 @@ def layers(lines, labels):
                 point = (args.get("X", start[0]), args.get("Y", start[1]))
                 if not absolute_xy and ("X" in args or "Y" in args):
                     point = (None, None)
+                # Studio can omit a repeated outer-wall tag on a thin, single-wall
+                # part. Use those straight segments for placement only. Continuity
+                # still needs a fresh feature tag and a fresh run on each layer.
+                if (
+                    layer
+                    and label
+                    and label == outer_label
+                    and cmd == "G1"
+                    and not wiping
+                    and relative_e
+                    and absolute_xy
+                    and "Z" not in args
+                    and args.get("E", 0) > 0
+                    and None not in start
+                    and start != point
+                ):
+                    layer.outer_segments[label].append((start, point, width))
                 if (
                     not layer
                     or feature not in WALLS
