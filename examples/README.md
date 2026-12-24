@@ -15,7 +15,7 @@ Start the MCP bridge in the dedicated Blender window. In Codex, open the trusted
 
 > Inspect SlideDemo. Check only Bracket and export it to bracket-test if valid.
 
-Expect one 20 × 12 × 4 mm file. Base, Lid and Lid stop must stay out.
+Expect one 20 × 12 × 4 mm part. Base, Lid and Lid stop must stay out. With Studio configured, open `bracket-test/bracket-test.3mf` as a project. Confirm **Global → Quality → Wall generator** shows **Arachne**.
 
 > Check Lid and Base. Move Lid along +X through 16 mm at 1 mm steps against Base and Lid stop. Export the pair only if the whole test passes.
 
@@ -25,7 +25,7 @@ The first blocked sample is 4 mm. In Blender move Lid stop out of the path, then
 
 > In SlideDemo create a 36 mm rail and a 10 mm carriage with a horizontal gap of 0.25 mm per side. Check them. Move the carriage 16 mm along +X in 1 mm steps against the rail. Export both parts to clean-slide if valid.
 
-Expect 17 clear samples. The rail is 36 × 16 × 6 mm and the carriage is 10 × 14 × 6.5 mm in Blender. The open ends allow removal. The exported print copies stand on end at 16 × 6 × 36 mm and 14 × 6.5 × 10 mm. Import them as individual objects at 100% scale. Preserve their poses and [check the Arachne walls](../docs/print-orientation.md) before a fit test.
+Expect 17 clear samples. The rail is 36 × 16 × 6 mm and the carriage is 10 × 14 × 6.5 mm in Blender. The open ends allow removal. The exported print copies stand on end at 16 × 6 × 36 mm and 14 × 6.5 × 10 mm. Open `clean-slide/clean-slide.3mf` as a project when available. Preserve the poses and [check the Arachne walls](../docs/print-orientation.md) before a fit test.
 
 ## Obstructed slide
 

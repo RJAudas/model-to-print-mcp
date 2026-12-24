@@ -10,6 +10,8 @@ from .validation.session import Session
 Part = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
 Parts = Annotated[list[Part], Field(min_length=1, max_length=32)]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+Axis = Literal["X", "Y", "Z"]
+Direction = Literal["X", "Y", "Z", "-X", "-Y", "-Z"]
 
 
 @asynccontextmanager
@@ -89,17 +91,19 @@ async def export_stl(
     ctx: Context,
     job_id: ID,
     folder: Name,
-    profile_axes: dict[Part, Literal["X", "Y", "Z"]] | None = None,
+    profile_axes: dict[Part, Axis] | None = None,
+    load_axes: dict[Part, Axis] | None = None,
+    build_axes: dict[Part, Direction] | None = None,
 ) -> dict[str, object]:
-    """Export validated STLs. Stand dovetails on end for continuous XY wall paths.
+    """Review all print poses and export verified STLs plus the configured Arachne 3MF.
 
-    For other straight extrusions loaded across their profile, optionally map part
-    IDs to the world extrusion axis. Other parts retain their pose. Verify walls
-    in the slice using the returned defaults. STL cannot carry process settings.
+    Map part IDs to world axes. Keep load_axes in the layer plane, use profile_axes
+    for known straight extrusions or build_axes for a reviewed build direction.
+    Unknown loads need review. Open the 3MF as a project for slicer settings.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.export(job_id, folder, profile_axes)
+        return await service.export(job_id, folder, profile_axes, load_axes, build_axes)
 
 
 def main():

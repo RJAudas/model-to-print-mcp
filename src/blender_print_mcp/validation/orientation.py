@@ -1,19 +1,15 @@
-"""Select an end face for constant profiles loaded across their section.
+"""Choose a print pose, favoring continuous load paths through narrow roots.
 
 Only the verified, private STL changes. Assembly-space poses stay authoritative
 for Blender, clearance checks, motion history and stale-job detection.
 """
 
-import struct
 from collections import Counter
 from itertools import pairwise
 
 from ..process import PRINT_DEFAULTS
+from .bed import AXES, best_face, candidates, facets, place
 from .stl import verify
-
-VECTOR = struct.Struct("<3f")
-# In-plane axes followed by build direction. Cyclic permutations preserve winding.
-AXES = {"X": (1, 2, 0), "Y": (2, 0, 1), "Z": (0, 1, 2)}
 
 
 def profile_edges(facets):
@@ -109,70 +105,97 @@ def section_review(edges, length):
     }
 
 
-def orient(path, part, axis):
-    """Validate the source and the final file against independent expected bounds."""
-    metrics = verify(path, part)
-    if axis is None and not part["slide"]:
-        return dict(metrics, orientation={"mode": "as_modeled", "roots_checked": False})
-    if metrics["triangles"] > 4096:
-        raise ValueError("End-face review supports simple extrusions up to 4096 triangles.")
-    data = bytearray(path.read_bytes())
-    offsets = range(84, len(data), 50)
+def profile(data, part, axis):
+    u, v, k = AXES[axis]
+    aligned = [[(p[u], p[v], p[k]) for p in tri] for tri in facets(data)]
+    edges = profile_edges(aligned)
+    length = part["dimensions_mm"][k]
+    review = section_review(edges, length)
+    review["section_rise_axis"] = "Y"
+    required = {"rail": 1, "carriage": 2}.get(part["role"]) if part["slide"] else None
+    if not review["shoulders"] or (required and not has_roots(review, required)):
+        alternate = section_review([((b, a), (d, c)) for (a, b), (c, d) in edges], length)
+        if alternate["shoulders"]:
+            review = dict(alternate, section_rise_axis="X")
+    if part["slide"] and (not required or not has_roots(review, required)):
+        raise ValueError("Slide roots could not be identified. Review the edited shape.")
+    return review
+
+
+def has_roots(review, count):
+    return any(len(s["root_widths_mm"]) == count for s in review["shoulders"])
+
+
+def find_profile(data, part, axis):
+    required = bool(part["slide"] or axis)
+    if part["triangles"] > 4096:
+        if required:
+            raise ValueError("End-face review supports simple extrusions up to 4096 triangles.")
+        return None, {}
     if part["slide"]:
-        # A generated dovetail has exactly one straight extrusion axis. Never
-        # infer that axis from the longest dimension (the carriage is short).
-        candidates = [
+        possible = [
             name
             for name, (_, _, k) in AXES.items()
-            if len({VECTOR.unpack_from(data, i + j)[k] for i in offsets for j in (12, 24, 36)}) == 2
+            if len({v[k] for t in facets(data) for v in t}) == 2
         ]
-        if len(candidates) != 1 or (axis is not None and axis != candidates[0]):
+        if len(possible) != 1 or (axis and axis != possible[0]):
             raise ValueError("Cannot confirm the slide axis. Review the evaluated profile.")
-        axis = candidates[0]
-    order = AXES[axis]
-    lo, hi = part["bounds_mm"]
-    base = lo[order[2]]
-    facets = []
-    for i in offsets:
-        points = []
-        for j in (0, 12, 24, 36):
-            vector = VECTOR.unpack_from(data, i + j)
-            a, b, c = (vector[k] for k in order)
-            # The normal rotates too but never receives the bed translation.
-            if j:
-                c -= base
-                points.append((a, b, c))
-            VECTOR.pack_into(data, i + j, a, b, c)
-        facets.append(points)
-    dims = [part["dimensions_mm"][k] for k in order]
-    edges = profile_edges(facets)
-    review = section_review(edges, dims[2])
-    if part["slide"]:
-        # A quarter turn about the slide axis can swap the section axes.
-        if not review["shoulders"]:
-            review = section_review([((b, a), (d, c)) for (a, b), (c, d) in edges], dims[2])
-            review["section_rise_axis"] = "X"
-        required = {"rail": 1, "carriage": 2}.get(part["role"])
-        if not any(len(s["root_widths_mm"]) == required for s in review["shoulders"]):
-            raise ValueError("Slide roots could not be identified. Review the edited shape.")
-    expected = dict(
-        part,
-        dimensions_mm=dims,
-        bounds_mm=[[lo[order[0]], lo[order[1]], 0], [hi[order[0]], hi[order[1]], dims[2]]],
-    )
+        axis = possible[0]
+    if axis:
+        return axis, profile(data, part, axis)
+    for name in AXES:
+        try:
+            review = profile(data, part, name)
+        except ValueError:
+            continue
+        if review["shoulders"]:
+            return name, review
+    return None, {}
+
+
+def orient(path, part, axis=None, *, build=None, load=None):
+    """Apply the same review to generated and existing parts before release."""
+    verify(path, part)
+    data = bytearray(path.read_bytes())
+    choices = candidates(data, part)
+    preferred, review = find_profile(data, part, axis)
+    if (axis or part["slide"]) and (preferred == load or (build and build != preferred)):
+        raise ValueError("Build or load direction conflicts with the required profile.")
+    if build and build[-1] == load:
+        raise ValueError("The specified load must stay in the layer plane.")
+    if preferred == load:
+        preferred = None
+    direction = build or preferred or best_face(choices, load)
+    if direction == preferred:
+        mode = "end_face"
+    else:
+        mode = "reviewed" if build else "bed_comparison"
+        review = {
+            "reason": (
+                "Use the requested build direction."
+                if build
+                else "Compare interlayer area, overhang projection and bed contact."
+            )
+        }
+    expected = place(data, direction, part)
+    dims = expected["dimensions_mm"]
     path.write_bytes(data)
+    basis = "".join("XYZ"[i] for i in AXES[direction[-1]])
+    reverse = direction.startswith("-")
     return dict(
         verify(path, expected),
         assembly_dimensions_mm=part["dimensions_mm"],
         orientation={
-            "mode": "end_face",
-            "build_axis": axis,
-            "bed_face": "-" + axis,
-            "print_axes": "".join("XYZ"[i] for i in order),
-            "height_to_narrow_footprint": dims[2] / min(dims[:2]),
-            "section_rise_axis": "Y",
+            "mode": mode,
+            "build_axis": direction,
+            "load_axis": load,
+            "bed_face": direction[-1] if reverse else "-" + direction,
+            "print_axes": f"-{basis[:2]}-{basis[2]}" if reverse else basis,
+            "height_to_narrow_footprint": dims[2] / min(dims[:2]) if min(dims[:2]) else None,
+            "candidates": choices,
+            "roots_checked": bool(review.get("shoulders")),
             "toolpaths_verified": False,
-            "review": "Check two continuous walls per bend, seam, first layer and bed stability.",
+            "review": "Check the actual load, two continuous walls per bend, seam, first layer and stability.",
             **review,
         },
     )

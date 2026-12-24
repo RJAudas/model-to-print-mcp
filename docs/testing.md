@@ -20,6 +20,8 @@ $env:BLENDER_LAB_EXE = "$local/labenv/Scripts/blender-mcp.exe"
 $env:BLENDER_MCP_PORT = "49876"
 $env:BLENDER_PRINT_OUTPUT = "$local/exports"
 $env:BLENDER_PRINT_STATE = "$local/private-state"
+$env:BLENDER_PRINT_STUDIO = $studio
+$env:BLENDER_PRINT_PROFILES = "$local/studio-profiles"
 uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
 ```
 
@@ -29,7 +31,7 @@ For a release, repeat in a clean clone through Codex with and without the option
 
 The project regression starts with a 3MF whose process value says Arachne but whose desktop override list is empty. Verify conversion preserves the other settings groups and records the requested process keys. Open the final editable file in Bambu Studio and confirm Arachne in the global Quality dropdown without changing the setting.
 
-Import the clear pair separately at 100% scale in Bambu Studio. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.
+Use the default Studio test profiles from Windows setup for the live reference checks. Open both the bracket and clear slide 3MFs as projects. The bracket should remain flat at 20 × 12 × 4 mm and keep the normal first-layer settings. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm for the slide. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.
 
 ## Changes
 

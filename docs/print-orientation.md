@@ -1,4 +1,12 @@
-# Printing a sliding profile
+# Print orientation and wall continuity
+
+## Every exported part
+
+The server compares both ends of X, Y and Z on each evaluated mesh. It reports the projected area of steep overhangs, contact within 0.001 mm of the bed and the weakest measured transition at up to four prominent horizontal ledges per axis. At each ledge it estimates how much solid section continues across that plane, relative to the larger adjacent section. Flipping the part can change its overhangs without improving that connection.
+
+For recognized straight extrusions with shoulders the server prefers a continuous profile in each layer. For other meshes it prefers bed contact, then balances loss of section, overhangs and footprint. A specified load axis stays in the layer plane. Use the [axis options](tools.md#export) for known loads and reviewed poses, including parts with a required presentation face. Check the reported build height, stability, mating faces and support access. There is no automatic inference of service loads or search over tilted poses.
+
+Whole-part area can hide a thin arm next to a large mass. Check every critical root separately in Preview, especially when `roots_checked` is false. Inspect both walls through the bend where a broad base splits into smaller features. Check the first and last layers as well as the transition. A seam, a terminated inner wall or gap fill may interrupt the path. Try moving the seam or changing the pose and reslice if needed.
 
 ## Choose the load path
 
@@ -19,13 +27,19 @@ The STL check recognizes a simple, axis-aligned extrusion from two matching cap 
 - `bounds_mm` in the mesh report and `assembly_dimensions_mm` on reoriented files refer to the Blender pose. Export `dimensions_mm` refers to the final print copy.
 - `orientation.end_face_mm2` is the geometric section area. `shoulders` lists material spans in the profile, measured along the other axis from `section_rise_axis`. Levels start at its minimum. `flat_joint_areas_mm2` gives nominal interlayer area for each root if built along that rise axis.
 - For the demo, the 14 mm backing meets two 1.625 mm roots over 10 mm of carriage length. Each has 16.25 mm² of nominal contact in a flat build. `width_per_path_mm` divides each root by two faces and the two default wall loops. That gives 0.40625 mm per path here. Actual bead widths, overlaps, voids, seams and strength require separate checks.
-- The service rotates the staged STL only. No mesh edit, new joint or Blender transform is needed. `toolpaths_verified` stays false at export. A passing geometry check cannot establish path continuity.
+- The service rotates the staged copies only. No mesh edit, new joint or Blender transform is needed. `toolpaths_verified` is true only for the reference pair after the specific G-code checks below pass.
 
-Use `profile_axes` for other straight extrusions only when the load direction is known. The review covers horizontal discontinuities in the section. It cannot find arbitrary stress concentrations, curved transitions or local wall thinning. The limit per part is 4,096 triangles, 512 section levels, 32 shoulders and 32 connections per shoulder. Subdivided sides, tilted axes, tapered profiles and edited slides without identifiable roots may require manual review. Unspecified existing meshes keep their poses without this review.
+Use `profile_axes` to require an end-face check on a known straight extrusion. It covers horizontal discontinuities in the section. It cannot find arbitrary stress concentrations, curved transitions or local wall thinning. The limits for this check are 4,096 triangles, 512 section levels, 32 shoulders and 32 connections per shoulder. Subdivided sides, tilted axes and tapered profiles can fall back to the general bed comparison. A failed required profile check or an edited slide without identifiable roots blocks export.
+
+## Automatic Studio project
+
+With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses one filament and the local machine and process profiles. Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
+
+The reference pair uses additional first-layer settings only with the matching P3C 0.4 mm, PLA Basic, textured PEI and 0.20 mm Standard profiles. Other parts keep the normal first-layer settings. Inspect strength-critical toolpaths on those parts manually. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
 
 ## Apply the defaults to a project copy
 
-STL has no wall settings. Apply Arachne and at least two walls in the slicer. Enable support and prime tower, then check whether either actually extrudes. Use a trusted, resolved Bambu Studio process JSON with no parents or includes to create a separate process file for the CLI.
+For an external workflow or STL-only export, apply Arachne and at least two walls in the slicer. Enable support and prime tower, then check whether either actually extrudes. Use a trusted, resolved Bambu Studio process JSON with no parents or includes to create a separate process file for the CLI.
 
 ```powershell
 uv run python -m blender_print_mcp.process process.json print-process.json

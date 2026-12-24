@@ -4,10 +4,12 @@
 command = 'C:\demo\blender-print-mcp\.venv\Scripts\blender-print-mcp.exe'
 enabled_tools = ["inspect_scene", "create_dovetail_slide", "check_mesh", "sample_linear_motion", "export_stl"]
 startup_timeout_sec = 30
-tool_timeout_sec = 90
+tool_timeout_sec = 210
 
 [mcp_servers.blender_print.env]
 BLENDER_LAB_EXE = 'C:\demo\labenv\Scripts\blender-mcp.exe'
 BLENDER_MCP_PORT = '49876'
 BLENDER_PRINT_OUTPUT = 'C:\demo\exports'
 BLENDER_PRINT_STATE = 'C:\demo\private-state'
+BLENDER_PRINT_STUDIO = 'C:\Program Files\Bambu Studio\bambu-studio.exe'
+BLENDER_PRINT_PROFILES = 'C:\demo\studio-profiles'

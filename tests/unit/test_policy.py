@@ -127,6 +127,8 @@ TRIANGLE = bytes(80) + struct.pack("<I12fH", 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
+    monkeypatch.delenv("BLENDER_PRINT_STUDIO", raising=False)
+    monkeypatch.delenv("BLENDER_PRINT_PROFILES", raising=False)
     monkeypatch.setenv("BLENDER_PRINT_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("BLENDER_PRINT_OUTPUT", str(tmp_path / "out"))
     s = Session(StandIn())
@@ -182,7 +184,44 @@ def test_orientation_never_bypasses_staging(service, tmp_path):
     assert not list((tmp_path / "out").iterdir())
     result = run(service.export(key, "plain"))
     assert result["slicer_defaults"]["wall_generator"] == "arachne"
-    assert all(f["orientation"]["mode"] == "as_modeled" for f in result["files"])
+    assert result["studio_project"]["status"] == "unconfigured"
+    assert all(f["orientation"]["mode"] == "bed_comparison" for f in result["files"])
+
+
+@pytest.mark.parametrize("setting", ["BLENDER_PRINT_STUDIO", "BLENDER_PRINT_PROFILES"])
+def test_partial_configuration_cannot_fall_back_to_stl(service, tmp_path, monkeypatch, setting):
+    monkeypatch.setenv(setting, str(tmp_path))
+    with pytest.raises(ValueError, match="Configure both"):
+        run(service.export(job(service), "missing"))
+    assert not list((tmp_path / "out").iterdir())
+
+
+def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
+    def failed(batch, folder, records, parts):
+        assert len(list(batch.glob("*.stl"))) == 2
+        (batch / "partial.3mf").write_bytes(b"bad")
+        raise ValueError("Slice failed")
+
+    monkeypatch.setattr("blender_print_mcp.studio.make_project", failed)
+    with pytest.raises(ValueError, match="Slice failed"):
+        run(service.export(job(service), "failed"))
+    assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize("changed", ["1", "3"])
+def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
+    key = job(service)
+    service.lab.fail_motion = False
+    assert sample(service, key)["passed"]
+
+    def sliced(*args):
+        service.lab.parts[changed]["fingerprint"] = "edited"
+        return {"status": "sliced"}
+
+    monkeypatch.setattr("blender_print_mcp.studio.make_project", sliced)
+    with pytest.raises(ValueError, match="changed while slicing"):
+        run(service.export(key, "stale"))
+    assert not list((tmp_path / "out").iterdir())
 
 
 def test_interrupted_write_no_retry(service):

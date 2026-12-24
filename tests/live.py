@@ -52,6 +52,10 @@ async def exercise(path):
         bracket = await call("check_mesh", target_id=target, part_ids=[objects["Bracket"]])
         one = await call("export_stl", job_id=bracket["job_id"], folder="bracket-" + batch)
         assert one["files"][0]["dimensions_mm"] == [20, 12, 4]
+        assert len(one["files"][0]["orientation"]["candidates"]) == 6
+        if os.getenv("BLENDER_PRINT_STUDIO"):
+            assert one["studio_project"]["status"] == "sliced"
+            assert one["studio_project"]["desktop_overrides"]
         pair = await call("create_dovetail_slide", target_id=target, collection="Test-" + batch)
         rail, cap = pair["rail_id"], pair["carriage_id"]
         job = (await call("check_mesh", target_id=target, part_ids=[rail, cap]))["job_id"]
@@ -70,6 +74,9 @@ async def exercise(path):
             assert travel["passed"] and travel["peak_mm3"] <= 0.0001
             exports = await call("export_stl", job_id=job, folder=name)
             assert exports["slicer_defaults"]["wall_generator"] == "arachne"
+            if os.getenv("BLENDER_PRINT_STUDIO"):
+                assert exports["studio_project"]["wall_bends"] == "reference checked"
+                assert all(f["orientation"]["toolpaths_verified"] for f in exports["files"])
             for record, expected in zip(
                 exports["files"], ([16, 6, 36], [14, 6.5, 10]), strict=True
             ):

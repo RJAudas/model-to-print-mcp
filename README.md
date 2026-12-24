@@ -1,6 +1,6 @@
 # Blender Print MCP
 
-Inspect printable parts in an open Blender scene, build a dovetail slide, test linear travel and export one verified binary STL per part. This independent project exposes five tools to Codex through a local MCP server.
+Inspect printable parts in an open Blender scene, build a dovetail slide, test linear travel and export verified print copies. The [Bambu Studio setup](docs/windows.md) produces an editable **Arachne 3MF** alongside one binary STL per part. This independent project exposes five tools to Codex through a local MCP server.
 
 > In the open SlideDemo scene, create a 36 mm rail and a 10 mm carriage. Check both meshes and move the carriage 16 mm along +X in 1 mm steps against the rail. Export the two parts to a new folder named clean-run if every required check passes.
 
@@ -24,12 +24,12 @@ See [the contracts and limitations](docs/tools.md) and [testing guide](docs/test
 
 ## Print orientation
 
-The dovetail prints on end so each layer contains the jaws and their backing. Flipping the carriage onto its back removes the bridge but leaves a narrow joint between layers at each jaw. The server measures each root separately. It keeps the assembled Blender objects in place for travel checks.
+Every export compares six bed faces for each existing or generated part. Tell the server the load direction when known. It looks for abrupt changes in contact between layers and checks individual roots on recognized straight profiles. The dovetail prints on end so each layer contains the jaws and their backing. Flipping the carriage onto its back removes the bridge but leaves a narrow joint between layers at each jaw. The assembly stays in place for travel checks.
 
-The toolkit defaults to **Arachne**. STL cannot store slicer settings. Use the [process helper and wall check](docs/print-orientation.md) to prepare a separate process and test the actual toolpaths. A seam or split inner loop can interrupt a bend even with two walls selected.
+Open the 3MF **as a project** in Bambu Studio. STL cannot store slicer settings. The configured server writes the desktop process overrides, reopens the file for a test slice and checks for Arachne on every plate. Inspect critical bends in Preview. A seam or split inner loop can interrupt a bend even with two walls selected. See [orientation and wall checks](docs/print-orientation.md).
 
 ## What passes mean
 
-A mesh pass covers specific topology and volume tests. A motion pass covers overlap at the sampled positions. Neither establishes continuous clearance, retention, minimum wall thickness or physical fit. The example gap of 0.25 mm per side is a fixture setting. There is no automatic repair, slicer control or printer connection.
+A mesh pass covers specific topology and volume tests. A motion pass covers overlap at the sampled positions. Neither establishes continuous clearance, retention, minimum wall thickness or physical fit. The example gap of 0.25 mm per side is a fixture setting. The server does no automatic repair and sends nothing to a printer.
 
 The initial target is Windows 11 with Blender 5.2.6 LTS. See [compatibility and notices](NOTICE.md).

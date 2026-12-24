@@ -1,6 +1,6 @@
 ---
 name: blender-print
-description: Use Blender Print MCP to inspect existing Blender meshes, create a dovetail slide, check sampled linear travel, explain validation failures, or export verified STL parts.
+description: Use Blender Print MCP to inspect Blender meshes, generate slides, test motion, orient functional parts and export verified STLs and editable Bambu Studio Arachne projects.
 ---
 
 # Blender Print
@@ -23,7 +23,9 @@ For a requested slide, use `create_dovetail_slide` with the inspected target and
 
 On a failed or incomplete test, name the affected parts, show the measurement and explain what to recheck. After edits, inspect again and repeat all required checks with the original obstacles and travel. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
 
-When export is requested and the checks pass, call `export_stl` with the current job and a new folder name. Generated dovetails automatically stand on their ends. For other straight extrusions loaded across the section, pass `profile_axes` only when the extrusion axis is known, for example `{"203":"X"}`. Leave other parts as modeled. Return the measured print dimensions and paths separately from the assembly dimensions. Respect refusals. Never omit obstacles, shorten the requested test, or switch to direct Python to obtain an export.
+Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
+
+Call `export_stl` with the passing job and a fresh folder name. Lead with `studio_project.path` and instruct the maker to open the 3MF as a project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created and prepare an editable Arachne project using the available local workflow before claiming a Studio handoff. Never skip an obstacle, shorten the test or bypass a refused export.
 
 ## Review the print pose
 
@@ -31,4 +33,4 @@ For a loaded jaw, hook or flange, trace the force into the base. Compare each na
 
 Use Arachne by default. STL carries no process settings. Apply the returned defaults to a project copy and verify them after reopening, including local overrides. Inspect the actual extrusion paths on both sides, including the first and last layers. Look for two wall paths continuing from the base around each bend. Flag a seam, split loop, gap fill or single path at the root even when the wall count says two. Move the seam away from the loaded corner and reslice before considering geometry changes. Report unresolved risks. Separate geometry, toolpath and physical evidence.
 
-For editable Bambu Studio projects, run `python -m blender_print_mcp.process assembled.3mf checked.3mf` on a trusted unsliced copy after the final CLI export. This records the process overrides that survive the desktop preset merge. Use `--coupon` only for the full-size reference plate. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass alone leaves desktop settings unverified.
+The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m blender_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified. Only the reference dovetail has automated bend probes. Inspect critical areas manually on other models.

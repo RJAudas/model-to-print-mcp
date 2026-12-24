@@ -280,20 +280,29 @@ class Session:
             job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
         return dict(result, job_id=job_id)
 
-    async def export(self, job_id, folder, profile_axes=None):
+    async def export(self, job_id, folder, profile_axes=None, load_axes=None, build_axes=None):
         import tempfile
 
         from ..process import PRINT_DEFAULTS
-        from .orientation import AXES, orient
+        from ..studio import make_project
+        from .bed import AXES
+        from .orientation import orient
         from .stl import output_path
 
         job = self.job(job_id)
         parts = job["parts"]
         profile_axes = profile_axes or {}
-        require(
-            profile_axes.keys() <= parts.keys() and all(v in AXES for v in profile_axes.values()),
-            "Specify a world profile axis only for parts in the current export.",
-        )
+        load_axes = load_axes or {}
+        build_axes = build_axes or {}
+        for axes, allowed in (
+            (profile_axes, AXES),
+            (load_axes, AXES),
+            (build_axes, set(AXES) | {"-X", "-Y", "-Z"}),
+        ):
+            require(
+                axes.keys() <= parts.keys() and all(v in allowed for v in axes.values()),
+                "Specify a valid world axis only for parts in the current export.",
+            )
         checks = fingerprints(parts)
         requirements = self.required(job)
         if job.get("motion_requested") or requirements or any(p["slide"] for p in parts.values()):
@@ -325,7 +334,38 @@ class Session:
             for rec in data["files"]:
                 key = rec["id"]
                 filename = f"part-{key}.stl"
-                metrics = orient(batch / filename, parts[key], profile_axes.get(key))
+                metrics = orient(
+                    batch / filename,
+                    parts[key],
+                    profile_axes.get(key),
+                    load=load_axes.get(key),
+                    build=build_axes.get(key),
+                )
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
+            # A cancelled call must leave staging in place until Studio exits.
+            worker = asyncio.create_task(
+                asyncio.to_thread(make_project, batch, folder, verified, parts)
+            )
+            try:
+                project = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+            if project["status"] == "sliced":
+                # Blender remains interactive while Studio works. Include every
+                # tested obstacle, even those outside the exported batch.
+                current = await self.request("check", ids=list(checks))
+                valid_report(current["parts"], checks)
+                require(
+                    current["passed"] is True
+                    and all(p["passed"] for p in current["parts"].values())
+                    and fingerprints(current["parts"]) == checks,
+                    "Parts changed while slicing. Run the checks again.",
+                )
             batch.rename(output_path(root, folder))
-        return {"job_id": job_id, "files": verified, "slicer_defaults": PRINT_DEFAULTS.copy()}
+        return {
+            "job_id": job_id,
+            "files": verified,
+            "slicer_defaults": PRINT_DEFAULTS.copy(),
+            "studio_project": project,
+        }

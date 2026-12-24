@@ -40,6 +40,15 @@ Use PowerShell 7 for the quoted Python expression. Lab v1.0.3 otherwise defaults
 
 ## 3. Configure the demo project
 
+For automatic Arachne projects, install Bambu Studio and resolve the matching system profiles in a new private directory. The tested defaults are a Bambu Lab P3C with a 0.4 mm nozzle, PLA Basic, textured PEI and 0.20 mm Standard. For a different setup use the script's `--machine`, `--process`, `--filament` and `--plate` options with matching installed names.
+
+```powershell
+$studio = 'C:\Program Files\Bambu Studio\bambu-studio.exe'
+uv run --locked python examples/prepare_studio.py $studio "$local/studio-profiles"
+```
+
+Repeat into a new directory after a Studio profile change. This leaves installed presets alone. The print server uses a temporary Studio configuration for each batch. Omit both Studio variables for STL-only operation. Setting just one blocks export.
+
 Create `$local/demo`. Merge the [example configuration](../examples/config.example.toml) into its `.codex/config.toml` using absolute local paths. In a new project, use the example as the entire file. Preserve any other entries. Keep the real config private.
 
 | Setting | Local value |
@@ -49,6 +58,8 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 | `BLENDER_MCP_PORT` | The add-on port, here `49876`. The child uses 127.0.0.1. |
 | `BLENDER_PRINT_OUTPUT` | An absolute local folder for verified batches, such as `$local/exports`. |
 | `BLENDER_PRINT_STATE` | A private writable directory for the journal, locks and recovery copies. Use the same path for this bridge across sessions. |
+| `BLENDER_PRINT_STUDIO` | Absolute path to the trusted Studio executable used above. |
+| `BLENDER_PRINT_PROFILES` | The local directory containing resolved machine, process and filament JSON files. |
 
 Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/blender-print` to `$local/demo/.agents/skills/blender-print`. Open a new local Codex session there. Confirm the five tools listed in the [README](../README.md).
 
@@ -65,3 +76,4 @@ Stop the bridge in the add-on settings, exit the demo session and close the test
 - **Stale or missing job.** Inspect again, choose the correct IDs and repeat all requested checks. Include all original stops. After an unknown write, inspect the scene and output before any further change.
 - **Unsupported units.** Use a copy prepared at one Blender unit per millimeter. Changing the display label alone does not convert geometry.
 - **Output collision.** Choose a fresh simple folder name. No overwrite switch exists.
+- **Classic appears.** Open the returned 3MF as a complete project. Importing only the geometry leaves Studio's current process in effect. After a later CLI rewrite, [restore the overrides](print-orientation.md#preserve-overrides-on-desktop-reopen) on a separate copy.

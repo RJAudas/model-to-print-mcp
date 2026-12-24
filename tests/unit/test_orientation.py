@@ -1,19 +1,12 @@
 """Independent sections and synthetic wall moves. No printer or slicer needed."""
 
 import struct
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
 
 import pytest
 
 from blender_print_mcp.process import prepare
+from blender_print_mcp.validation import coupon
 from blender_print_mcp.validation.orientation import orient, section_review
-
-spec = spec_from_file_location(
-    "coupon", Path(__file__).resolve().parents[2] / "examples/check_dovetail_slice.py"
-)
-coupon = module_from_spec(spec)
-spec.loader.exec_module(coupon)
 
 
 def test_asymmetric_roots_and_inverted_section():
@@ -52,12 +45,12 @@ def prism(path, axis):
 
 
 @pytest.mark.parametrize("axis", ["X", "Y", "Z"])
-def test_existing_part_opt_in_only(tmp_path, axis):
+def test_existing_part_automatic_and_explicit(tmp_path, axis):
     path = tmp_path / "part.stl"
     part = prism(path, axis)
-    original = path.read_bytes()
-    assert orient(path, part, None)["orientation"]["mode"] == "as_modeled"
-    assert path.read_bytes() == original
+    review = orient(path, part)["orientation"]
+    assert review["mode"] == "bed_comparison" and len(review["candidates"]) == 6
+    part = prism(path, axis)
     result = orient(path, part, axis)
     assert result["dimensions_mm"] == [3, 4, 2]
     assert result["orientation"]["end_face_mm2"] == 6
@@ -135,3 +128,56 @@ def test_continuous_bend():
 )
 def test_split_or_detour_is_not_a_bend(interruption):
     assert not turns(interruption)
+
+
+def fork(path, flip=False):
+    """U profile with unequal prongs. No generator metadata, flat or inverted."""
+    profile = [(0, 0), (8, 0), (8, 4), (6, 4), (6, 1), (1, 1), (1, 4), (0, 4)]
+    vertices = [
+        (x, 8 - y if flip else y, 4 - z if flip else z) for x in (0, 10) for y, z in profile
+    ]
+    ends = [(0, 1, 4), (0, 4, 5), (1, 2, 3), (1, 3, 4), (0, 5, 6), (0, 6, 7)]
+    faces = [(c, b, a) for a, b, c in ends] + [(a + 8, b + 8, c + 8) for a, b, c in ends]
+    for i in range(8):
+        j = (i + 1) % 8
+        faces.extend([(i, j, j + 8), (i, j + 8, i + 8)])
+    out = bytearray(80) + struct.pack("<I", len(faces))
+    for face in faces:
+        out += struct.pack("<12fH", 0, 0, 0, *(v for i in face for v in vertices[i]), 0)
+    path.write_bytes(out)
+    return {
+        "bounds_mm": [[0, 0, 0], [10, 8, 4]],
+        "dimensions_mm": [10, 8, 4],
+        "triangles": len(faces),
+        "slide": "",
+        "role": "",
+    }
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_auto_stands_untagged_arms_on_end(tmp_path, flip):
+    path = tmp_path / "fork.stl"
+    result = orient(path, fork(path, flip))
+    pose = result["orientation"]
+    assert pose["build_axis"] == "X" and result["dimensions_mm"] == [8, 4, 10]
+    assert sorted(pose["shoulders"][0]["flat_joint_areas_mm2"]) == [10, 20]
+    for axis in ("Z", "-Z"):
+        shelf = pose["candidates"][axis]["weakest_shelf"]
+        assert shelf["joint_mm2"] == 30 and shelf["fraction"] == 0.375
+    assert not pose["toolpaths_verified"]
+
+
+def test_force_direction_and_signed_pose(tmp_path):
+    path = tmp_path / "fork.stl"
+    part = fork(path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="layer plane"):
+        orient(path, part, load="Z", build="-Z")
+    with pytest.raises(ValueError, match="profile"):
+        orient(path, part, axis="X", load="X")
+    assert path.read_bytes() == before
+    assert orient(path, part, load="X")["orientation"]["build_axis"][-1] != "X"
+    result = orient(path, fork(path), load="Y", build="-Z")
+    assert result["orientation"]["bed_face"] == "Z"
+    # First vertex (0,6,1) rotates about Y then lands on the former high Z face.
+    assert struct.unpack_from("<3f", path.read_bytes(), 96) == (0, 6, 3)
