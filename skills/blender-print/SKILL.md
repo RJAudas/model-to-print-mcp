@@ -33,4 +33,14 @@ For a loaded jaw, hook or flange, trace the force into the base. Compare each na
 
 Use Arachne by default. STL carries no process settings. Apply the returned defaults to a project copy and verify them after reopening, including local overrides. Inspect the actual extrusion paths on both sides, including the first and last layers. Look for two wall paths continuing from the base around each bend. Flag a seam, split loop, gap fill or single path at the root even when the wall count says two. Move the seam away from the loaded corner and reslice before considering geometry changes. Report unresolved risks. Separate geometry, toolpath and physical evidence.
 
-The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m blender_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified. Only the reference dovetail has automated bend probes. Inspect critical areas manually on other models.
+The configured server checks every object's layer sections against the final slice. Require an uninterrupted outer wall and a distinct inner wall around each loaded bend. Read `orientation.wall_continuity`. Counts refer to bend and layer pairs. `no_bends_detected` leaves continuity unverified. Compare coverage with the actual loads. A plate without load-bearing bends needs no bend claim.
+
+For critical locations, especially external turns, shallow turns and broad fillets, add `wall_bends` to `export_stl`. Map each part ID to a list of marks. Example for an L with 3 mm legs at a 0.4 mm nozzle follows.
+
+```json
+{"203":[{"before":[4.2,3],"corner":[3,3],"after":[3,4.2],"material_side":"left","z_range_mm":[0,4]}]}
+```
+
+Use print XY in mm from the oriented object's minimum XY before plate arrangement. Trace the boundary in order with material on the indicated side. Place the end points about three nozzle diameters from the turn. Omit the height interval for the full part. Keep required marks on retries, adjusting them for geometry or orientation edits. If the server reports an interruption, identify the plate, part, layer and XY. Inspect that layer and revise the seam, section or pose. Confirm any automatic rear seam suits the design. An unverified critical bend blocks a print-ready claim.
+
+The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m blender_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Slice the final project and run `python -m blender_print_mcp.validation.walls checked.3mf slice-folder` with the matching Studio output. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified.

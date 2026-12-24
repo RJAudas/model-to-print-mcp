@@ -26,7 +26,7 @@ See [the contracts and limitations](docs/tools.md) and [testing guide](docs/test
 
 Every export compares six bed faces for each existing or generated part. Tell the server the load direction when known. It looks for abrupt changes in contact between layers and checks individual roots on recognized straight profiles. The dovetail prints on end so each layer contains the jaws and their backing. Flipping the carriage onto its back removes the bridge but leaves a narrow joint between layers at each jaw. The assembly stays in place for travel checks.
 
-Open the 3MF **as a project** in Bambu Studio. STL cannot store slicer settings. The configured server writes the desktop process overrides, reopens the file for a test slice and checks for Arachne on every plate. Inspect critical bends in Preview. A seam or split inner loop can interrupt a bend even with two walls selected. See [orientation and wall checks](docs/print-orientation.md).
+Open the 3MF **as a project** in Bambu Studio. STL cannot store slicer settings. The configured server writes the desktop process overrides, reopens the file for a test slice and checks for Arachne on every plate. It compares each layer of each part with the actual toolpaths. Detected inside bends and explicitly marked turns require an uninterrupted outer wall and a separate continuous inner wall. A missing path blocks the batch. See [how to mark load-bearing bends and read coverage](docs/print-orientation.md#verify-load-bearing-bends).
 
 ## What passes mean
 

@@ -10,6 +10,8 @@ from zipfile import ZipFile
 PRINT_DEFAULTS = {
     "wall_generator": "arachne",
     "wall_loops": "2",
+    "top_one_wall_type": "not apply",
+    "only_one_wall_first_layer": "0",
     "enable_support": "1",
     "enable_prime_tower": "1",
 }
@@ -18,8 +20,6 @@ PRINT_DEFAULTS = {
 # The jaws open toward -Y so a rear seam lands on the solid back.
 COUPON = {
     "seam_position": "back",
-    "top_one_wall_type": "not apply",
-    "only_one_wall_first_layer": "0",
     "initial_layer_line_width": "0.4",
     "elefant_foot_compensation": "0.08",
 }
@@ -39,17 +39,18 @@ def prepare(profile, *, coupon=False):
     if profile.get("type") != "process" or profile.get("inherits") or profile.get("include"):
         raise ValueError("Supply a resolved Bambu Studio process JSON.")
     result = {**profile, **_settings(profile, coupon)}
-    if coupon:
-        result.pop("only_one_wall_top", None)
+    result.pop("only_one_wall_top", None)
     return result
 
 
 SETTINGS = "Metadata/project_settings.config"
 
 
-def _project_settings(archive, coupon):
+def _project_settings(archive, coupon, rear_seam):
     config = json.loads(archive.read(SETTINGS))
     changes = _settings(config, coupon)
+    if rear_seam:
+        changes["seam_position"] = "back"
     filaments = config.get("filament_settings_id")
     if config.get("from") != "project" or not isinstance(filaments, list) or not filaments:
         raise ValueError("Expected a Bambu Studio project with filament settings.")
@@ -64,9 +65,8 @@ def _project_settings(archive, coupon):
     ):
         raise ValueError("Unexpected preset override groups. Inspect the project in Studio.")
     keys = set(groups[0].split(";")) - {""}
-    if coupon:
-        keys.discard("only_one_wall_top")
-        config.pop("only_one_wall_top", None)
+    keys.discard("only_one_wall_top")
+    config.pop("only_one_wall_top", None)
     groups[0] = ";".join(sorted(keys | changes.keys()))
     config["different_settings_to_system"] = groups
     config.update(changes)
@@ -83,7 +83,7 @@ def _project_settings(archive, coupon):
     return config
 
 
-def prepare_project(source, destination, *, coupon=False):
+def prepare_project(source, destination, *, coupon=False, rear_seam=False):
     """Record explicit project overrides after the slicer's final 3MF export."""
     if destination.suffix.lower() != ".3mf":
         raise ValueError("Use a new .3mf destination.")
@@ -95,7 +95,7 @@ def prepare_project(source, destination, *, coupon=False):
             raise ValueError("Use an editable project without duplicates or embedded G-code.")
         if not ET.fromstring(archive.read("3D/3dmodel.model")).findall("{*}build/{*}item"):
             raise ValueError("Expected editable parts.")
-        config = _project_settings(archive, coupon)
+        config = _project_settings(archive, coupon, rear_seam)
         payload = json.dumps(config, indent=2, ensure_ascii=False).encode()
         with ZipFile(destination, "x") as output:
             for entry in archive.infolist():

@@ -81,6 +81,8 @@ def test_settings_keep_stronger_wall_count_and_user_calibration():
     }
     result = prepare(profile)
     assert result["wall_generator"] == "arachne"
+    assert result["only_one_wall_first_layer"] == "0"
+    assert result["top_one_wall_type"] == "not apply"
     assert result["wall_loops"] == "4" and result["slicing_mode"] == "regular"
     assert result["elefant_foot_compensation"] == "0.18"
     coupon_settings = prepare(dict(profile, wall_loops="1"), coupon=True)

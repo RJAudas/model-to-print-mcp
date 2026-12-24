@@ -195,7 +195,7 @@ def orient(path, part, axis=None, *, build=None, load=None):
             "candidates": choices,
             "roots_checked": bool(review.get("shoulders")),
             "toolpaths_verified": False,
-            "review": "Check the actual load, two continuous walls per bend, seam, first layer and stability.",
+            "review": "Compare checked bends to the actual load. Verify seam, first layer and stability.",
             **review,
         },
     )

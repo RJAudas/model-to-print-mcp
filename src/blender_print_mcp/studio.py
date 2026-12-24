@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from .process import SETTINGS, _settings, prepare, prepare_project
 from .validation.coupon import check
+from .validation.walls import InterruptedWall, verify_walls
 
 
 def reference_pair(records, parts):
@@ -120,11 +121,13 @@ def validate_slice(folder, records):
     return len(plates)
 
 
-def make_project(batch, folder, records, parts):
+def make_project(batch, folder, records, parts, wall_bends=None):
     """Only the operator's trusted configuration can select the executable or presets."""
     path = os.getenv("BLENDER_PRINT_STUDIO")
     profiles = os.getenv("BLENDER_PRINT_PROFILES")
     if not path and not profiles:
+        if wall_bends:
+            raise ValueError("Configure Studio to verify required bends.")
         return {
             "status": "unconfigured",
             "review": "STL only. Configure Studio for Arachne projects.",
@@ -176,23 +179,49 @@ def make_project(batch, folder, records, parts):
     source = work / "editable.3mf"
     editable(draft / "draft.3mf", source)
     final = batch / f"{folder}.3mf"
-    prepare_project(source, final, coupon=reference)
-    with ZipFile(final) as z:
-        settings = json.loads(z.read(SETTINGS))
-        keys = set(settings["different_settings_to_system"][0].split(";"))
-        expected = _settings(profile, reference)
-        if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
-            raise ValueError("Desktop process overrides were lost.")
-        if len(ET.fromstring(z.read("3D/3dmodel.model")).findall("{*}build/{*}item")) != len(files):
-            raise ValueError("Incomplete 3MF.")
-    test = work / "reopen"
-    run(studio, work, test, ["--arrange", "0", "--slice", "0", final], deadline)
-    count = validate_slice(test, records)
-    if reference:
-        if check(test):
+    marks = {f"part-{key}.stl": value for key, value in (wall_bends or {}).items()}
+
+    def inspect_copy(name, rear_seam):
+        candidate = work / f"{name}.3mf"
+        prepare_project(source, candidate, coupon=reference, rear_seam=rear_seam)
+        with ZipFile(candidate) as z:
+            settings = json.loads(z.read(SETTINGS))
+            keys = set(settings["different_settings_to_system"][0].split(";"))
+            expected = _settings(profile, reference)
+            if rear_seam:
+                expected["seam_position"] = "back"
+            if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
+                raise ValueError("Desktop process overrides were lost.")
+            if len(ET.fromstring(z.read("3D/3dmodel.model")).findall("{*}build/{*}item")) != len(
+                files
+            ):
+                raise ValueError("Incomplete 3MF.")
+        test = work / name
+        run(studio, work, test, ["--arrange", "0", "--slice", "0", candidate], deadline)
+        count = validate_slice(test, records)
+        reports = verify_walls(candidate, test, marks)
+        if reference and check(test):
             raise ValueError("A reference dovetail bend lost a continuous wall.")
-        for item in records:
-            item["orientation"]["toolpaths_verified"] = True
+        candidate.rename(final)
+        return settings, count, reports
+
+    adjusted = False
+    try:
+        settings, count, reports = inspect_copy("reopen", False)
+    except InterruptedWall:
+        if reference or profile.get("seam_position") == "back":
+            raise
+        # Try once on a fresh private copy. All plates must pass together.
+        adjusted = True
+        settings, count, reports = inspect_copy("rear", True)
+    by_name = {report["part"]: report for report in reports}
+    for item in records:
+        report = by_name[Path(item["path"]).name]
+        pose = item["orientation"]
+        pose["wall_continuity"] = report
+        pose["toolpaths_verified"] = report["status"] == "verified"
+        if pose["roots_checked"] and not pose["toolpaths_verified"]:
+            raise ValueError(f"Could not locate the expected roots on {report['part']}.")
     return {
         "status": "sliced",
         "path": f"{folder}/{final.name}",
@@ -202,5 +231,8 @@ def make_project(batch, folder, records, parts):
         "printer": settings["printer_settings_id"],
         "process": settings["print_settings_id"],
         "filament": settings["filament_settings_id"],
-        "wall_bends": "reference checked" if reference else "inspect critical bends in Preview",
+        "wall_bends": reports,
+        "seam_adjusted": adjusted,
+        "seam_position": settings.get("seam_position"),
+        "reference_cross_check": reference,
     }

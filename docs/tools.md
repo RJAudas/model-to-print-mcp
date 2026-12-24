@@ -22,7 +22,7 @@ The generated carriage must be checked against its matching rail. For existing o
 
 ## Export
 
-`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
+`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
 
 The server compares six bed faces for each part. It prefers an end face on recognized extrusions with abrupt shoulders. Generated slides require this orientation. Each optional mapping uses exported IDs and world axes.
 
@@ -37,6 +37,8 @@ X, Y and Z map to print coordinates YZX, ZXY and XYZ. A negative build direction
 The server rechecks evaluated geometry, transforms and slide tags. It verifies the staged assembly-space solids, rotates the copies including normals and verifies the new binary lengths, triangle counts and bounds within 0.001 mm.
 
 With [Studio configured](windows.md), expect `studio_project.status` of `sliced` and a relative `path` to an editable, single-filament `<folder>.3mf`. The server test-slices the final project with the bed faces locked, checks each plate and rechecks Blender parts and motion obstacles before releasing the batch. Failed checks, slice warnings and stale data withhold the entire folder. `desktop_overrides` confirms the saved keys. Check the desktop dropdown separately. Without either Studio setting, `status` is `unconfigured` and the batch contains only STLs.
+
+Use [`wall_bends`](print-orientation.md#verify-load-bearing-bends) to add 1–64 required turns per object ID. These marks supplement the automatic checks and require Studio. `studio_project.wall_bends` lists reports per object and plate. The same report appears in `files[].orientation.wall_continuity`. A qualifying pair of continuous paths is required at each detected or marked turn on each affected layer. `seam_adjusted` indicates that a fresh copy with a rear seam passed after the original seam failed. Check `seam_position` against the intended finish. No Blender edit is retried.
 
 ## Recovering a job
 

@@ -27,7 +27,7 @@ The STL check recognizes a simple, axis-aligned extrusion from two matching cap 
 - `bounds_mm` in the mesh report and `assembly_dimensions_mm` on reoriented files refer to the Blender pose. Export `dimensions_mm` refers to the final print copy.
 - `orientation.end_face_mm2` is the geometric section area. `shoulders` lists material spans in the profile, measured along the other axis from `section_rise_axis`. Levels start at its minimum. `flat_joint_areas_mm2` gives nominal interlayer area for each root if built along that rise axis.
 - For the demo, the 14 mm backing meets two 1.625 mm roots over 10 mm of carriage length. Each has 16.25 mm² of nominal contact in a flat build. `width_per_path_mm` divides each root by two faces and the two default wall loops. That gives 0.40625 mm per path here. Actual bead widths, overlaps, voids, seams and strength require separate checks.
-- The service rotates the staged copies only. No mesh edit, new joint or Blender transform is needed. `toolpaths_verified` is true only for the reference pair after the specific G-code checks below pass.
+- The service rotates the staged copies only. No mesh edit, new joint or Blender transform is needed. `toolpaths_verified` is true when at least one bend was tested and all tested bends passed.
 
 Use `profile_axes` to require an end-face check on a known straight extrusion. It covers horizontal discontinuities in the section. It cannot find arbitrary stress concentrations, curved transitions or local wall thinning. The limits for this check are 4,096 triangles, 512 section levels, 32 shoulders and 32 connections per shoulder. Subdivided sides, tilted axes and tapered profiles can fall back to the general bed comparison. A failed required profile check or an edited slide without identifiable roots blocks export.
 
@@ -35,7 +35,40 @@ Use `profile_axes` to require an end-face check on a known straight extrusion. I
 
 With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses one filament and the local machine and process profiles. Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
 
-The reference pair uses additional first-layer settings only with the matching P3C 0.4 mm, PLA Basic, textured PEI and 0.20 mm Standard profiles. Other parts keep the normal first-layer settings. Inspect strength-critical toolpaths on those parts manually. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
+Every generated project disables first-layer and top single-wall shortcuts. The reference pair uses additional first-layer calibration only with the matching P3C 0.4 mm, PLA Basic, textured PEI and 0.20 mm Standard profiles. Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
+
+## Verify load-bearing bends
+
+Studio can put the seam at a loaded corner even with Arachne and two wall loops. The configured export checks every object on every plate. For each layer it intersects the positioned mesh with the layer midpoint and finds localized inside turns in that section. This gives a target even if the slicer omits the inner path entirely. The check follows the turn as its XY position changes with height.
+
+Each target has a cross-section before the bend, one at the turn and one after it. A single positive extrusion must cross all three in order, in either direction. The outer path must stay close to the surface. A separate inner path must sit farther into the material at all three sections. Travel, retraction, wipe, tool or feature changes, other objects and new layers interrupt a run. Gap fill cannot replace a wall. A length limit excludes detours around the part.
+
+The automatic scan targets concave turns of at least 30 degrees, including groups of closely spaced facets on a local fillet. It does not infer external forces. Exterior turns, shallow angles, distributed curves, joints between layers and stresses outside these sections need design review. Trace each known critical bend and **add a required mark** if there is any doubt about coverage. Marks never disable the automatic scan.
+
+For example, the following `wall_bends` argument checks the inside corner of an L with 3 mm legs over the first 4 mm of height.
+
+```json
+{
+  "203": [{
+    "before": [4.2, 3], "corner": [3, 3], "after": [3, 4.2],
+    "material_side": "left", "z_range_mm": [0, 4]
+  }]
+}
+```
+
+Measure the three surface points in millimeters from the oriented print copy's minimum XY, before Studio arranges it on the bed. Follow the boundary from before to after. Indicate which side of that walk contains solid material. Place each end point about three nozzle diameters from the turn, within 1.5–12 diameters. For an outside corner at the origin, try `[0,1.2]`, `[0,0]`, `[1.2,0]` with material on the left. A Z interval includes layer midpoints from the lower limit up to but excluding the upper limit. Omit it for the whole height. An empty interval, missing ID or unverified mark fails the request. Repeat marks on every new export and revise them after geometry or orientation changes.
+
+On a continuity failure the MCP can move the seam to the back once on a private candidate, then rerun the entire slice and checks. A remaining failure withholds the batch and identifies the object, plate, layer, height and plate XY. Inspect that spot in Preview. Check the seam, the amount of material at the root and the build direction. No automatic change to part dimensions or installed presets occurs.
+
+Read `orientation.wall_continuity` on every file. Counts are bend and layer pairs. `locations` shows up to 16 plate coordinates with the first and last layers seen. `locations_truncated` means the report was shortened. `verified` applies to the tested bends. `no_bends_detected` and a missing Studio configuration give no evidence of wall continuity. A physical trial is still needed to establish strength.
+
+The verifier expects Bambu Studio relative extrusion, absolute XY, labeled objects, layer-by-layer printing, direct millimeter mesh components and a single nozzle diameter. Use unique names per plate. Ambiguous sections, missing layer data and unsupported wall motion can block the check. For a trusted editable project and its fresh matching CLI slice, check the paths independently with
+
+```powershell
+uv run python -m blender_print_mcp.validation.walls checked.3mf $out
+```
+
+The optional `--bends marks.json` file uses the same format keyed by Studio object names. This standalone command checks paths only. Verify Arachne and the saved overrides separately. The original reference checker below remains a second independent test for the exact coupon.
 
 ## Apply the defaults to a project copy
 

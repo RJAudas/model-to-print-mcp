@@ -29,6 +29,8 @@ For a release, repeat in a clean clone through Codex with and without the option
 
 ## Slicer check
 
+With the default Studio environment above, run `uv run --locked python tests/studio_bends.py`. The straight L, laterally sloped L and rounded inside corner each require two walls on 20 layers. The thin control must be refused. The live test also compares a plain bracket without an inside turn with an explicitly marked exterior turn. The unit fixtures check missing layers and plates, separation of labels, both extrusion directions and interruptions on the first and last layers.
+
 The project regression starts with a 3MF whose process value says Arachne but whose desktop override list is empty. Verify conversion preserves the other settings groups and records the requested process keys. Open the final editable file in Bambu Studio and confirm Arachne in the global Quality dropdown without changing the setting.
 
 Use the default Studio test profiles from Windows setup for the live reference checks. Open both the bracket and clear slide 3MFs as projects. The bracket should remain flat at 20 × 12 × 4 mm and keep the normal first-layer settings. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm for the slide. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.

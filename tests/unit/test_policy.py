@@ -196,8 +196,17 @@ def test_partial_configuration_cannot_fall_back_to_stl(service, tmp_path, monkey
     assert not list((tmp_path / "out").iterdir())
 
 
+def test_required_bends_need_current_part_and_studio(service, tmp_path):
+    key = job(service)
+    with pytest.raises(ValueError, match="exported part IDs"):
+        run(service.export(key, "wrong", wall_bends={"3": [{}]}))
+    with pytest.raises(ValueError, match="Configure Studio"):
+        run(service.export(key, "missing", wall_bends={"1": [{}]}))
+    assert not list((tmp_path / "out").iterdir())
+
+
 def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
-    def failed(batch, folder, records, parts):
+    def failed(batch, folder, records, parts, wall_bends):
         assert len(list(batch.glob("*.stl"))) == 2
         (batch / "partial.3mf").write_bytes(b"bad")
         raise ValueError("Slice failed")

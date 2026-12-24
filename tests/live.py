@@ -56,6 +56,23 @@ async def exercise(path):
         if os.getenv("BLENDER_PRINT_STUDIO"):
             assert one["studio_project"]["status"] == "sliced"
             assert one["studio_project"]["desktop_overrides"]
+            assert one["studio_project"]["wall_bends"][0]["status"] == "no_bends_detected"
+            assert not one["files"][0]["orientation"]["toolpaths_verified"]
+            # Trace a deliberately selected exterior corner on a plain existing solid.
+            mark = {
+                "before": [0, 1.2],
+                "corner": [0, 0],
+                "after": [1.2, 0],
+                "material_side": "left",
+            }
+            marked = await call(
+                "export_stl",
+                job_id=bracket["job_id"],
+                folder="marked-" + batch,
+                wall_bends={objects["Bracket"]: [mark]},
+            )
+            assert marked["studio_project"]["wall_bends"][0]["requested_checks"] == 20
+            assert marked["files"][0]["orientation"]["toolpaths_verified"]
         pair = await call("create_dovetail_slide", target_id=target, collection="Test-" + batch)
         rail, cap = pair["rail_id"], pair["carriage_id"]
         job = (await call("check_mesh", target_id=target, part_ids=[rail, cap]))["job_id"]
@@ -75,7 +92,11 @@ async def exercise(path):
             exports = await call("export_stl", job_id=job, folder=name)
             assert exports["slicer_defaults"]["wall_generator"] == "arachne"
             if os.getenv("BLENDER_PRINT_STUDIO"):
-                assert exports["studio_project"]["wall_bends"] == "reference checked"
+                assert exports["studio_project"]["reference_cross_check"]
+                assert [r["automatic_checks"] for r in exports["studio_project"]["wall_bends"]] == [
+                    360,
+                    100,
+                ]
                 assert all(f["orientation"]["toolpaths_verified"] for f in exports["files"])
             for record, expected in zip(
                 exports["files"], ([16, 6, 36], [14, 6.5, 10]), strict=True

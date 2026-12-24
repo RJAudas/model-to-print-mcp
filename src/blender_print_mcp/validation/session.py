@@ -280,7 +280,9 @@ class Session:
             job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
         return dict(result, job_id=job_id)
 
-    async def export(self, job_id, folder, profile_axes=None, load_axes=None, build_axes=None):
+    async def export(
+        self, job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None
+    ):
         import tempfile
 
         from ..process import PRINT_DEFAULTS
@@ -294,6 +296,8 @@ class Session:
         profile_axes = profile_axes or {}
         load_axes = load_axes or {}
         build_axes = build_axes or {}
+        wall_bends = wall_bends or {}
+        require(wall_bends.keys() <= parts.keys(), "Specify bends only on exported part IDs.")
         for axes, allowed in (
             (profile_axes, AXES),
             (load_axes, AXES),
@@ -344,7 +348,7 @@ class Session:
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
             # A cancelled call must leave staging in place until Studio exits.
             worker = asyncio.create_task(
-                asyncio.to_thread(make_project, batch, folder, verified, parts)
+                asyncio.to_thread(make_project, batch, folder, verified, parts, wall_bends)
             )
             try:
                 project = await asyncio.shield(worker)

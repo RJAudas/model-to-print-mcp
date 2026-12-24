@@ -1,0 +1,182 @@
+"""Verify load-bearing turns in every plate of a fresh local Studio slice."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+from typing import Annotated, Literal
+from zipfile import ZipFile
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
+
+from .bends import automatic, continuous, specified
+from .sections import instances, plate_numbers
+from .toolpaths import layers
+
+Point = tuple[FiniteFloat, FiniteFloat]
+
+
+class InterruptedWall(ValueError):
+    """The geometry was identifiable but did not have two continuous paths."""
+
+
+class WallBend(BaseModel):
+    """Three points on the part boundary in print XY from its minimum corner, mm."""
+
+    model_config = ConfigDict(extra="forbid")
+    before: Point
+    corner: Point
+    after: Point
+    material_side: Literal["left", "right"]
+    z_range_mm: Point | None = None
+
+
+Bends = Annotated[list[WallBend], Field(min_length=1, max_length=64)]
+
+
+def requests(part, bends, diameter):
+    result = []
+    for mark in bends:
+        lo, hi = mark.z_range_mm or (0, part.height)
+        if not 0 <= lo < hi <= part.height + 0.001:
+            raise ValueError(f"Invalid bend height range on {part.name}.")
+        probe = specified(
+            part.xy(mark.before),
+            part.xy(mark.corner),
+            part.xy(mark.after),
+            mark.material_side,
+            diameter,
+        )
+        result.append((lo, hi, probe))
+    return result
+
+
+def verify_plate(archive, plate, gcode, diameter, marks):
+    number = plate["id"]
+    parts = instances(archive, plate)
+    required = {
+        label: requests(obj, marks.get(obj.name, []), diameter) for label, obj in parts.items()
+    }
+    stats = {
+        label: {
+            "part": obj.name,
+            "plate": number,
+            "layers": 0,
+            "automatic_checks": 0,
+            "requested_checks": 0,
+            "requested_bends": len(required[label]),
+        }
+        for label, obj in parts.items()
+    }
+    seen = set()
+    locations = {label: {} for label in parts}
+    last = 0
+    for layer in layers(gcode, parts):
+        if (
+            not 0 < layer.height <= diameter * 1.5
+            or not math.isfinite(layer.top)
+            or abs(layer.top - layer.height - last) > 0.002
+        ):
+            raise ValueError(f"Incomplete layer heights on plate {number}, layer {layer.index}.")
+        last = layer.top
+        for label, obj in parts.items():
+            if layer.middle >= obj.height:
+                continue
+            context = f"Plate {number}, {obj.name}, layer {layer.index}, Z {last:g} mm"
+            try:
+                loops = list(obj.section(layer.middle))
+                probes = [b for loop in loops for b in automatic(loop, diameter)]
+            except ValueError as exc:
+                raise ValueError(f"{context}. {exc}") from exc
+            report = stats[label]
+            report["automatic_checks"] += len(probes)
+            for i, (low, high, bend) in enumerate(required[label]):
+                if low <= layer.middle < high:
+                    seen.add((label, i))
+                    report["requested_checks"] += 1
+                    probes.append(bend)
+            runs = [
+                (kind, [complex(x, y) for x, y in points]) for kind, points in layer.runs[label]
+            ]
+            if not loops or not runs:
+                raise ValueError(f"{context}. Missing solid section or wall paths.")
+            report["layers"] += 1
+            for bend in probes:
+                problem = continuous(bend, runs, diameter)
+                p = bend.corner
+                if problem:
+                    raise InterruptedWall(
+                        f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm. "
+                        f"Two continuous walls required. {problem.capitalize()}. "
+                        "Review the seam, wall thickness and print pose, then reslice."
+                    )
+                # Bound the MCP response even on a slanted part with new XY
+                # at every layer. The check itself always covers every probe.
+                xy = (round(p.real, 3), round(p.imag, 3))
+                sites = locations[label]
+                if xy in sites or len(sites) < 16:
+                    site = sites.setdefault(
+                        xy, {"plate_xy_mm": list(xy), "first_layer": layer.index}
+                    )
+                    site["last_layer"] = layer.index
+                else:
+                    report["locations_truncated"] = True
+    for label, obj in parts.items():
+        report = stats[label]
+        if not report["layers"] or last + 0.5 * layer.height + 0.002 < obj.height:
+            raise ValueError(f"Incomplete layer coverage for {obj.name}.")
+        if any((label, i) not in seen for i in range(len(required[label]))):
+            raise ValueError(f"No layer sampled a requested bend on {obj.name}.")
+        tested = report["automatic_checks"] + report["requested_checks"]
+        report["status"] = "verified" if tested else "no_bends_detected"
+        report["minimum_confirmed_walls"] = 2 if tested else None
+        report["locations"] = list(locations[label].values())
+    return list(stats.values())
+
+
+def verify_walls(project, folder, marks=None):
+    """Use actual oriented mesh sections to define targets independently of G-code."""
+    marks = marks or {}
+    result = json.loads((folder / "result.json").read_text(encoding="utf8"))
+    if result["return_code"] or not result["sliced_plates"]:
+        raise ValueError("Missing successful Studio slice.")
+    reports = []
+    with ZipFile(project) as archive:
+        settings = json.loads(archive.read("Metadata/project_settings.config"))
+        # A matching list of expected plates prevents a partial slice from
+        # silently skipping a separate plate with a critical feature.
+        if sorted(str(p["id"]) for p in result["sliced_plates"]) != plate_numbers(archive):
+            raise ValueError("Studio slice does not cover all project plates.")
+        diameters = {float(x) for x in settings["nozzle_diameter"]}
+        if len(diameters) != 1 or not 0.1 <= min(diameters) <= 2:
+            raise ValueError("Use a single known nozzle diameter for bend checks.")
+        for plate in result["sliced_plates"]:
+            path = folder / f"plate_{int(plate['id'])}.gcode"
+            with path.open(encoding="utf8") as fp:
+                reports.extend(verify_plate(archive, plate, fp, min(diameters), marks))
+    if not marks.keys() <= {r["part"] for r in reports}:
+        raise ValueError("A requested bend refers to a missing part.")
+    return reports
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("slice_folder", type=Path)
+    parser.add_argument(
+        "--bends", type=Path, help="Optional JSON mapping Studio names to required bends"
+    )
+    args = parser.parse_args()
+    try:
+        marks = (
+            TypeAdapter(dict[str, Bends]).validate_json(args.bends.read_bytes())
+            if args.bends
+            else {}
+        )
+        print(json.dumps(verify_walls(args.project, args.slice_folder, marks), indent=2))
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"Wall verification failed. {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
