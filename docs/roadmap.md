@@ -2,6 +2,32 @@
 
 Keep one client-facing MCP server and share the print checks across modeling integrations. The [architecture decision](architecture.md) explains which responsibilities stay with each integration. The items below are local issue drafts. Create issues after publication and keep private paths, profiles and test files out of them.
 
+## Manual dovetail review · Blender 5.3.1
+
+**Outcome.** The maker reviewed a 48 mm rail and 18 mm slider before approving the slice. The first turn left the unsaved scene alone and produced no slicer output. All 121 sampled positions over 30 mm cleared. The final two plates passed the recorded wall checks after a coordinate workaround. Nothing went to a printer. Physical fit remains untested. The request explicitly asked for review, so the default behavior still needs testing.
+
+### First · Correctness and missing coverage
+
+- [ ] **1. Verify walls in each plate's own coordinates.** The standard P3C check reported a missing outer wall at X = 429.868 mm on the slider's first layer. Studio's object bounds used project coordinates while the G-code used plate coordinates. Correcting the 307.2 mm offset in a copy of the report left the G-code unchanged. All 75 slider layers matched a separate single-plate slice. Derive and validate each plate's XY origin from available metadata. Avoid assuming fixed bed spacing or a particular plate order. Require the original two-plate output to pass directly, a genuinely interrupted wall to fail, and ambiguous coordinates to remain unverified.
+
+- [ ] **2. Make the real project reachable through MCP.** The live connection could only edit the test bench. Its three calls were all `inspect_scene`. Project scripts ran the underlying modeling and motion functions in background Blender and drove Studio separately. Extend the instance-management TODO below to cover a new project when the connected window has unsaved work. Keep the bench restriction intact. Bind the review window to the new project and recheck the approved revision before slicing. In fresh-session UAT, require evidence of native creation, mesh, motion and export calls. Report any fallback separately.
+
+- [ ] **3. Stop analysis on a rejected slice.** Studio rejected the first project (−100) and a later settings trial (−18). The latter then produced division by zero and a missing `sliced_plates` error in the trial scripts. Validate resolved printer, process and filament mappings before slicing. Check status, layer height, plate coverage and output files before consuming a result. Preserve Studio's original error and the failed settings. Neither case should produce secondary exceptions, stale verification or a released batch.
+
+- [ ] **4. Separate inconclusive bend checks from broken walls.** At 0.20 mm, the first rail layer lacked continuous inner paths. Layers 4 and 237 separately had too little surface to evaluate an inside turn. Add a tapered, rounded entry regression. Report the affected part, layer, location and reason for each result. Require evidence for every critical turn, including explicit marks through changing sections. A missed or unmeasurable bend cannot count as a pass.
+
+- [ ] **5. Keep the handoff consistent.** After slicing, the project README still said no slicer project existed and the scene index still awaited review. On successful export, update the approved revision, actual settings, plate assignments and links to the editable project, sliced copy and wall evidence together. Preserve the previous handoff on failure.
+
+### Next · Streamline the workflow
+
+- [ ] **6. Reuse the two-plate handoff.** The session built plate transforms, material maps, thumbnails and wall marks in project scripts. Support a named plate per color, preserve part overrides and verify the final editable file through the standard checker. Compare wall paths with an independent single-plate reference in regression tests. Routine exports should need no report edits or custom publication script.
+
+- [ ] **7. Reduce repeated slicing.** Nine candidates were tried. With six wall loops globally, only 4 of 300 marked slider checks passed. Keeping six on the rail and three on the slider passed all 300 with Arachne, 0.24 mm layers, 0.40 mm first-layer line width and 5 mm brims. Use these as regression data only. Compare a bounded set of changes on the affected part, retain the reasons for rejected choices and recheck every plate on the final project. Explain the tradeoff when choosing upright walls over Auto Rotate's larger bed contact.
+
+- [ ] **8. Reuse fit checks and the design review.** The session created 13 project scripts across modeling, review and slicing and installed temporary dependencies. Package repeated work behind supported operations. Preserve the dimensioned cross-section, scrub-through motion, insertion and removal checks, and separate sideways and lift probes. Show nominal clearance, measured play and untested physical behavior separately. Let the maker approve or request a revision without supplying paths or repeating setup.
+
+**Retest goal.** Repeat the ordinary drawer-runner request from an unsaved Blender scene, then approve slicing in a second turn. Check the original window stayed untouched, no slicing preceded approval, the approved geometry reached both plates and the standard verifier passed the raw output. Record tool calls, fallback use, slice attempts and handoff accuracy separately.
+
 ## Now · Exercise Blender 5.3.1 in fresh sessions
 
 Keep the isolated 5.2.6 LTS environment as the regression baseline. Use the official 5.3.1 install for two separate activities.
@@ -47,7 +73,7 @@ Start two fresh Codex sessions at the same time with different disposable projec
 
 ## 1 · Verify an existing slice without Blender
 
-**First implementation priority.** Expose the existing wall checker through a read-only MCP tool. Start Blender Lab only when a client requests a Blender operation. Keep the current five tools and their motion requirements intact.
+**First new feature after the verification defects above.** Expose the existing wall checker through a read-only MCP tool. Start Blender Lab only when a client requests a Blender operation. Keep the current five tools and their motion requirements intact.
 
 - Accept a trusted project and its matching slice through a bounded local input directory. Preserve per-part and per-plate evidence, explicit bend marks and the distinction between untested and verified regions.
 - Demonstrate startup, tool discovery and a successful verification with Blender closed and Lab absent. No slicer process should be needed for existing output.
