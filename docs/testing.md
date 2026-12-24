@@ -53,6 +53,16 @@ The project regression starts with a 3MF whose process value says Arachne but wh
 
 Use the default Studio test profiles from Windows setup for the live reference checks. Open both the bracket and clear slide 3MFs as projects. The bracket should remain flat at 20 × 12 × 4 mm and keep the normal first-layer settings. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm for the slide. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.
 
+### Two-plate slide regression
+
+For [issue #29](https://github.com/RJAudas/model-to-print-mcp/issues/29), keep the original 48 mm rail and 18 mm slider project, its bend marks and the untouched Studio output local. Use the independent slider project and its own slice as a reference. Each slice folder must contain the matching sliced 3MF, report and G-code. Run the comparison without editing either report.
+
+```powershell
+uv run --locked python tests/compare_plate_walls.py $project $sliceFolder $marks $soloProject $soloFolder
+```
+
+Expect both parts to verify. The comparison checks all 75 slider layers for the same heights, ordered wall paths, bend positions and results. The unit suite separately changes the plate layout, breaks a wall, supplies conflicting coordinates and checks that a failed verification cannot release the batch.
+
 ## Changes
 
 Add a failing test or independent geometry case for a changed rule. Keep UI tests separate from automated checks. Update the affected contract, demo and limitations together. Use placeholders in examples and include neither private libraries nor proprietary profiles.

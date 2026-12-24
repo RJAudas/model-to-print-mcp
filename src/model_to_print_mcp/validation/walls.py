@@ -10,7 +10,8 @@ from zipfile import ZipFile
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
 from .bends import automatic, continuous, specified
-from .sections import instances, plate_numbers
+from .placement import gcode_path, plate_origins
+from .sections import instances
 from .toolpaths import layers
 
 Point = tuple[FiniteFloat, FiniteFloat]
@@ -51,9 +52,9 @@ def requests(part, bends, diameter):
     return result
 
 
-def verify_plate(archive, plate, gcode, diameter, marks):
+def verify_plate(archive, plate, gcode, diameter, marks, origin):
     number = plate["id"]
-    parts = instances(archive, plate)
+    parts = instances(archive, plate, origin)
     required = {
         label: requests(obj, marks.get(obj.name, []), diameter) for label, obj in parts.items()
     }
@@ -136,26 +137,25 @@ def verify_plate(archive, plate, gcode, diameter, marks):
     return list(stats.values())
 
 
-def verify_walls(project, folder, marks=None):
+def verify_walls(project, folder, marks=None, *, require_archive=False, validate=None):
     """Use actual oriented mesh sections to define targets independently of G-code."""
     marks = marks or {}
     result = json.loads((folder / "result.json").read_text(encoding="utf8"))
-    if result["return_code"] or not result["sliced_plates"]:
+    if result["return_code"]:
         raise ValueError("Missing successful Studio slice.")
     reports = []
     with ZipFile(project) as archive:
         settings = json.loads(archive.read("Metadata/project_settings.config"))
-        # A matching list of expected plates prevents a partial slice from
-        # silently skipping a separate plate with a critical feature.
-        if sorted(str(p["id"]) for p in result["sliced_plates"]) != plate_numbers(archive):
-            raise ValueError("Studio slice does not cover all project plates.")
         diameters = {float(x) for x in settings["nozzle_diameter"]}
         if len(diameters) != 1 or not 0.1 <= min(diameters) <= 2:
             raise ValueError("Use a single known nozzle diameter for bend checks.")
-        for plate in result["sliced_plates"]:
-            path = folder / f"plate_{int(plate['id'])}.gcode"
-            with path.open(encoding="utf8") as fp:
-                reports.extend(verify_plate(archive, plate, fp, min(diameters), marks))
+        # Finish placement across the batch before InterruptedWall can trigger a retry.
+        placements = plate_origins(
+            archive, folder, result.get("sliced_plates"), require_archive, validate
+        )
+        for plate, origin in placements:
+            with gcode_path(folder, plate).open(encoding="utf8") as fp:
+                reports.extend(verify_plate(archive, plate, fp, min(diameters), marks, origin))
     if not marks.keys() <= {r["part"] for r in reports}:
         raise ValueError("A requested bend refers to a missing part.")
     return reports

@@ -13,6 +13,7 @@ from zipfile import ZipFile
 from .process import SETTINGS, _settings, prepare, prepare_project
 from .settings import setting
 from .validation.coupon import check
+from .validation.placement import checking, gcode_path
 from .validation.walls import InterruptedWall, verify_walls
 
 
@@ -92,34 +93,33 @@ def editable(source, target):
             out.writestr(entry, data)
 
 
-def validate_slice(folder, records):
-    result = json.loads((folder / "result.json").read_text(encoding="utf8"))
-    plates = result["sliced_plates"]
-    if result["return_code"] or not plates:
-        raise ValueError("Studio did not slice the project.")
+def validate_slice(folder, records, plates):
+    """Check the export contract in the same plate order as placement verification."""
     pending = {Path(f["path"]).name: f for f in records}
     for plate in plates:
         if plate["warning_message"]:
             raise ValueError("Studio reported a warning. Review the plate before exporting.")
-        gcode = folder / f"plate_{int(plate['id'])}.gcode"
-        with gcode.open(encoding="utf8") as fp:
-            if not any(line.strip() == "; wall_generator = arachne" for line in fp):
-                raise ValueError("Studio did not slice with Arachne.")
+        with checking(plate), gcode_path(folder, plate).open(encoding="utf8") as fp:
+            arachne = any(line.strip() == "; wall_generator = arachne" for line in fp)
+        if not arachne:
+            raise ValueError("Studio did not slice with Arachne.")
         for obj in plate["objects"]:
-            item = pending.pop(obj["name"], None)
-            if item is None or obj["triangle_count"] != item["triangles"]:
-                raise ValueError("Unexpected or repaired part in the slice.")
-            box = obj["bbox"]
-            x, y, z = item["dimensions_mm"]
-            # Studio can rotate the arrangement on the bed. It must keep Z.
-            actual = sorted([box["width"], box["depth"]]) + [box["height"], box["z"]]
-            if not all(
-                math.isclose(a, b, abs_tol=0.001) for a, b in zip(actual, sorted([x, y]) + [z, 0])
-            ):
-                raise ValueError("Studio changed the expected pose or scale.")
+            with checking(plate):
+                item = pending.pop(obj["name"], None)
+                if item is None or obj["triangle_count"] != item["triangles"]:
+                    raise ValueError("Unexpected or repaired part in the slice.")
+                box = obj["bbox"]
+                x, y, z = item["dimensions_mm"]
+                # Studio can rotate the arrangement on the bed. It must keep Z.
+                actual = sorted([box["width"], box["depth"]]) + [box["height"], box["z"]]
+                if not all(
+                    math.isclose(a, b, abs_tol=0.001)
+                    for a, b in zip(actual, sorted([x, y]) + [z, 0])
+                ):
+                    raise ValueError("Studio changed the expected pose or scale.")
+        yield plate
     if pending:
         raise ValueError("Studio skipped a part.")
-    return len(plates)
 
 
 def make_project(batch, folder, records, parts, wall_bends=None):
@@ -198,9 +198,21 @@ def make_project(batch, folder, records, parts, wall_bends=None):
             ):
                 raise ValueError("Incomplete 3MF.")
         test = work / name
-        run(studio, work, test, ["--arrange", "0", "--slice", "0", candidate], deadline)
-        count = validate_slice(test, records)
-        reports = verify_walls(candidate, test, marks)
+        run(
+            studio,
+            work,
+            test,
+            ["--arrange", "0", "--slice", "0", "--export-3mf", "slice.3mf", candidate],
+            deadline,
+        )
+        reports = verify_walls(
+            candidate,
+            test,
+            marks,
+            require_archive=True,
+            validate=lambda plates: validate_slice(test, records, plates),
+        )
+        count = len({r["plate"] for r in reports})
         if reference and check(test):
             raise ValueError("A reference dovetail bend lost a continuous wall.")
         candidate.rename(final)

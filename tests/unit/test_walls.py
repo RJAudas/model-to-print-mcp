@@ -2,83 +2,361 @@
 
 import json
 import math
+import re
+import shutil
+import sys
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
+from wall_case import companion, gcode, project
 
 from model_to_print_mcp.validation.bends import automatic, continuous, specified
+from model_to_print_mcp.validation.placement import UnverifiedPlacement
 from model_to_print_mcp.validation.toolpaths import arc, layers
-from model_to_print_mcp.validation.walls import InterruptedWall, WallBend, verify_walls
+from model_to_print_mcp.validation.walls import InterruptedWall, WallBend, main, verify_walls
 
 # A 3 mm L, translated by (10,20) on the plate. The inside turn is at (13,23).
-PROFILE = [(0, 0), (16, 0), (16, 3), (3, 3), (3, 12), (0, 12)]
 MARK = WallBend(before=[4.2, 3], corner=[3, 3], after=[3, 4.2], material_side="left")
 
 
-def project(folder, plates=1):
-    path = folder / "part.3mf"
-    vertices = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for z in (0, 0.4) for x, y in PROFILE)
-    sides = []
-    for i in range(6):
-        j = (i + 1) % 6
-        sides.extend([(i, j, j + 6), (i, j + 6, i + 6)])
-    triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in sides)
-    model = f"""<model><resources><object id="1"><mesh>
-        <vertices>{vertices}</vertices><triangles>{triangles}</triangles>
-        </mesh></object></resources><build><item objectid="1"/></build></model>"""
-    config = '<config><object id="1"><metadata key="name" value="angle"/></object>'
-    sliced = []
-    for i in range(1, plates + 1):
-        config += f"""<plate><metadata key="plater_id" value="{i}"/><model_instance>
-            <metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/>
-            <metadata key="identify_id" value="17"/></model_instance></plate>"""
-        box = {"x": 10, "y": 20, "z": 0, "width": 16, "depth": 12, "height": 0.4}
-        sliced.append({"id": i, "objects": [{"name": "angle", "bbox": box}]})
-        (folder / f"plate_{i}.gcode").write_text(gcode())
-    with ZipFile(path, "x") as z:
-        z.writestr("3D/3dmodel.model", model)
-        z.writestr("Metadata/model_settings.config", config + "</config>")
-        z.writestr("Metadata/project_settings.config", json.dumps({"nozzle_diameter": ["0.4"]}))
-    (folder / "result.json").write_text(json.dumps({"return_code": 0, "sliced_plates": sliced}))
-    return path
-
-
-def gcode(interrupt="", affected=2):
-    lines = ["; total layer number: 2", "G90", "M83"]
-    for i in (1, 2):
-        lines.extend(
-            [
-                "; CHANGE_LAYER",
-                f"; Z_HEIGHT: {i * 0.2}",
-                "; LAYER_HEIGHT: 0.2",
-                "; OBJECT_ID: 17",
-                "; FEATURE: Outer wall",
-                "G1 X16 Y22.8",
-                "G1 X12.8 Y22.8 E.2",
-                "G1 Y26 E.2",
-                "; FEATURE: Inner wall",
-                "G1 X16 Y22.4",
-                "G1 X12.4 Y22.4 E.2",
-                interrupt if i == affected else "",
-                "G1 Y26 E.2",
-                "; FEATURE: Bridge",
-                "; LAYER_HEIGHT: 0.4",
-            ]
-        )
-    return "\n".join(lines)
-
-
-def test_both_layers_and_local_height_request(tmp_path):
+def test_all_layers_and_local_height_request(tmp_path):
     p = project(tmp_path)
     mark = MARK.model_copy(update={"z_range_mm": (0.2, 0.4)})
     (report,) = verify_walls(p, tmp_path, {"angle": [mark]})
-    assert report["minimum_confirmed_walls"] == 2 and report["layers"] == 2
-    assert report["locations"] == [{"plate_xy_mm": [13, 23], "first_layer": 1, "last_layer": 2}]
-    assert report["automatic_checks"] == 2 and report["requested_checks"] == 1
+    assert report["minimum_confirmed_walls"] == 2 and report["layers"] == 4
+    assert report["locations"] == [{"plate_xy_mm": [13, 23], "first_layer": 1, "last_layer": 4}]
+    assert report["automatic_checks"] == 4 and report["requested_checks"] == 1
     with pytest.raises(ValueError, match="No layer"):
         verify_walls(p, tmp_path, {"angle": [MARK.model_copy(update={"z_range_mm": (0, 0.01)})]})
     with pytest.raises(ValueError, match="missing part"):
         verify_walls(p, tmp_path, {"absent": [MARK]})
+
+
+@pytest.mark.parametrize(
+    "origins", [[(0, 0), (217.5, -75.75)], [(-410.21, 0.125), (32.5, 489.125)], [(0, -201), (0, 0)]]
+)
+def test_local_coordinates_follow_plate_ids_not_order(tmp_path, origins):
+    p = project(tmp_path, origins=origins, count=5)
+    file = tmp_path / "result.json"
+    data = json.loads(file.read_bytes())
+    data["sliced_plates"].reverse()
+    file.write_text(json.dumps(data))
+    # A stale archive and an unrelated editable project are not matches.
+    shutil.copyfile(p, tmp_path / "editable.3mf")
+    shutil.copyfile(tmp_path / "slice.3mf", tmp_path / "stale.3mf")
+    with (tmp_path / "plate_1.gcode").open("a") as f:
+        f.write("\n; fresh")
+    companion(p, boxes={"plate_2": [6, 16, 30, 36]})
+    before = {f: f.read_bytes() for f in tmp_path.iterdir()}
+    reports = verify_walls(p, tmp_path, {"angle": [MARK]})
+    assert [r["plate"] for r in reports] == [1, 2]
+    for r in reports:
+        assert r["automatic_checks"] == r["requested_checks"] == 5
+        assert r["locations"] == [{"plate_xy_mm": [13, 23], "first_layer": 1, "last_layer": 5}]
+    assert all(f.read_bytes() == payload for f, payload in before.items())
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing",
+        "duplicate",
+        "stale",
+        "swapped",
+        "uneven",
+        "label",
+        "nan",
+        "partial",
+        "missing_id",
+        "ambiguous",
+    ],
+)
+def test_uncertain_placement_is_not_a_break(tmp_path, fault):
+    p = project(tmp_path, 2, count=4)
+    archive = tmp_path / "slice.3mf"
+    plate = 2
+    if fault == "missing":
+        archive.unlink()
+        plate = 1
+    elif fault == "duplicate":
+        shutil.copyfile(archive, tmp_path / "other.3mf")
+        plate = 1
+    elif fault == "stale":
+        (tmp_path / "plate_2.gcode").write_text(gcode("G1 E-1", count=4))
+    elif fault == "swapped":
+        companion(
+            p, alter=lambda f: f.update({"Metadata/plate_2.gcode": f["Metadata/plate_1.gcode"]})
+        )
+    elif fault == "uneven":
+        companion(p, boxes={"plate_2": [6, 16, 32, 36]})
+    elif fault == "nan":
+        companion(p, boxes={"plate_2": [10, 20, 26, float("nan")]})
+    elif fault == "partial":
+        companion(p, alter=lambda f: f.pop("Metadata/plate_2.json"))
+    elif fault == "label":
+        (tmp_path / "plate_2.gcode").write_text(gcode(count=4).replace("ID: 17", "ID: 71"))
+        companion(p)
+    else:
+        result = tmp_path / "result.json"
+        data = json.loads(result.read_bytes())
+        record = data["sliced_plates"][1]
+        if fault == "missing_id":
+            del record["id"]
+        else:
+            record["objects"] *= 2
+        result.write_text(json.dumps(data))
+    with pytest.raises(UnverifiedPlacement, match=rf"Plate {plate}, angle.*unverified"):
+        verify_walls(p, tmp_path)
+
+
+def test_cli_finds_renamed_slice_and_refuses_ambiguous_footprints(tmp_path, monkeypatch, capsys):
+    p = project(tmp_path, 2)
+    archive = tmp_path / "slice.3mf"
+    archive.rename(tmp_path / "Studio output.3MF")
+    monkeypatch.setattr(sys, "argv", ["walls", str(p), str(tmp_path)])
+    main()
+    assert [r["plate"] for r in json.loads(capsys.readouterr().out)] == [1, 2]
+
+    def duplicate_object(files):
+        key = "Metadata/plate_2.json"
+        data = json.loads(files[key])
+        data["bbox_objects"] *= 2
+        files[key] = json.dumps(data)
+
+    companion(p, alter=duplicate_object)
+    (tmp_path / "Studio output.3MF").unlink()
+    with pytest.raises(SystemExit) as exc:
+        main()
+    captured = capsys.readouterr()
+    assert exc.value.code == 1 and not captured.out
+    assert "Plate 2, angle. Wall continuity unverified" in captured.err
+
+
+def test_report_rounding_does_not_move_local_bends(tmp_path):
+    p = project(tmp_path, 2)
+    result = tmp_path / "result.json"
+    data = json.loads(result.read_bytes())
+    box = data["sliced_plates"][1]["objects"][0]["bbox"]
+    box["x"] += 0.002
+    result.write_text(json.dumps(data))
+    report = verify_walls(p, tmp_path, {"angle": [MARK]})[1]
+    assert report["locations"] == [{"plate_xy_mm": [13, 23], "first_layer": 1, "last_layer": 4}]
+    box["x"] += 1
+    result.write_text(json.dumps(data))
+    with pytest.raises(UnverifiedPlacement, match="Plate 2, angle.*position"):
+        verify_walls(p, tmp_path)
+
+
+def test_one_plate_no_archive_requires_independent_evidence(tmp_path):
+    p = project(tmp_path, count=4)
+    (tmp_path / "slice.3mf").unlink()
+    assert verify_walls(p, tmp_path)[0]["status"] == "verified"
+    with pytest.raises(UnverifiedPlacement, match="Missing matching"):
+        verify_walls(p, tmp_path, require_archive=True)
+    (tmp_path / "plate_1.gcode").write_text(gcode(count=4).replace("; LINE_WIDTH: 0.4", ""))
+    with pytest.raises(UnverifiedPlacement, match="independent"):
+        verify_walls(p, tmp_path)
+    p.unlink()
+    p = project(tmp_path, origins=[(8, 9)], count=4)
+    (tmp_path / "slice.3mf").unlink()
+    with pytest.raises(UnverifiedPlacement, match="Conflicting"):
+        verify_walls(p, tmp_path)
+
+
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_equal_sized_footprint_still_requires_independent_proof(tmp_path, count):
+    p = project(tmp_path, 2, count=count)
+    path = tmp_path / "plate_2.gcode"
+    path.write_text(path.read_text().replace("G1 X16 Y22.8", "; LINE_WIDTH: 0.42\nG1 X16 Y22.8"))
+    companion(p, boxes={"plate_2": [10.1, 20, 26.1, 32]})
+    first = 1 if count < 3 else 2
+    with pytest.raises(UnverifiedPlacement, match=f"Plate {first}, angle.*unverified"):
+        verify_walls(p, tmp_path)
+
+
+def test_late_layer_drift_is_not_a_wall_failure(tmp_path):
+    p = project(tmp_path, 2, count=6)
+    path = tmp_path / "plate_2.gcode"
+    blocks = path.read_text().split("; CHANGE_LAYER")
+    blocks[5] = re.sub(r"X([\d.]+)", lambda m: f"X{float(m[1]) + 0.1:g}", blocks[5])
+    path.write_text("; CHANGE_LAYER".join(blocks))
+    companion(p, boxes={"plate_2": [6, 16, 30, 36]})
+    with pytest.raises(UnverifiedPlacement, match="Plate 2, angle.*Conflicting.*layer 5"):
+        verify_walls(p, tmp_path)
+
+
+@pytest.mark.parametrize("fault", ["omitted", "reused", "duplicate_label"])
+def test_complete_build_membership_is_required(tmp_path, fault):
+    p = project(tmp_path, 2, studio=True)
+    with ZipFile(p) as z:
+        files = {k: z.read(k) for k in z.namelist()}
+    config = ET.fromstring(files["Metadata/model_settings.config"])
+    second = config.findall("plate")[1]
+    node = second.find("model_instance")
+    if fault == "omitted":
+        config.remove(second)
+        result = tmp_path / "result.json"
+        data = json.loads(result.read_bytes())
+        data["sliced_plates"].pop()
+        result.write_text(json.dumps(data))
+        (tmp_path / "plate_2.gcode").unlink()
+        (tmp_path / "slice.3mf").unlink()
+    elif fault == "reused":
+        node.find("metadata[@key='object_id']").set("value", "1")
+    else:
+        ET.SubElement(node, "metadata", key="identify_id", value="17")
+    files["Metadata/model_settings.config"] = ET.tostring(config)
+    with ZipFile(p, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    with pytest.raises(UnverifiedPlacement, match="part-.*unverified.*(instance|Duplicate)"):
+        verify_walls(p, tmp_path)
+
+
+@pytest.mark.parametrize("second", ["report", "archive", "gcode"])
+def test_first_placement_failure_precedes_later_missing_data(tmp_path, second):
+    p = project(tmp_path, 2)
+
+    def omit_second(files):
+        if second == "archive":
+            del files["Metadata/plate_2.json"]
+
+    companion(p, boxes={"plate_1": [6, 16, 32, 36]}, alter=omit_second)
+    if second == "report":
+        result = tmp_path / "result.json"
+        data = json.loads(result.read_bytes())
+        del data["sliced_plates"][1]["id"]
+        result.write_text(json.dumps(data))
+    elif second == "gcode":
+        (tmp_path / "plate_2.gcode").unlink()
+    with pytest.raises(UnverifiedPlacement, match="Plate 1, angle.*Conflicting"):
+        verify_walls(p, tmp_path)
+
+
+def test_failed_archive_selection_is_independent_of_filename(tmp_path):
+    p = project(tmp_path, 2)
+    stale = tmp_path / "a.3mf"
+    (tmp_path / "slice.3mf").rename(stale)
+    with (tmp_path / "plate_1.gcode").open("a") as f:
+        f.write("\n; fresh")
+    companion(p, alter=lambda files: files.pop("Metadata/plate_2.json"))
+    for _ in range(2):
+        with pytest.raises(UnverifiedPlacement, match="Plate 2, angle.*plate_2.json"):
+            verify_walls(p, tmp_path)
+        if stale.exists():
+            stale.rename(tmp_path / "z.3mf")
+
+
+def test_later_unknown_origin_precedes_earlier_break(tmp_path):
+    p = project(tmp_path, 2, count=4)
+    (tmp_path / "plate_1.gcode").write_text(gcode("G1 E-1", count=4))
+    companion(p, boxes={"plate_2": [10, 20, 28, 32]})
+    with pytest.raises(UnverifiedPlacement, match="Plate 2, angle"):
+        verify_walls(p, tmp_path)
+
+
+def test_rotated_objects_must_agree_on_a_common_origin(tmp_path):
+    p = project(tmp_path, origins=[(180, -60)])
+    with ZipFile(p) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    model = ET.fromstring(files["3D/3dmodel.model"])
+    second = ET.fromstring(ET.tostring(model.find("resources/object")))
+    second.set("id", "2")
+    model.find("resources").append(second)
+    ET.SubElement(
+        model.find("build"), "item", objectid="2", transform="0 1 0 -1 0 0 0 0 1 230 -20 0"
+    )
+    files["3D/3dmodel.model"] = ET.tostring(model)
+    config = ET.fromstring(files["Metadata/model_settings.config"])
+    config.append(ET.fromstring('<object id="2"><metadata key="name" value="turned"/></object>'))
+    inst = ET.SubElement(config.find("plate"), "model_instance")
+    for k, v in (("object_id", "2"), ("instance_id", "0"), ("identify_id", "23")):
+        ET.SubElement(inst, "metadata", key=k, value=v)
+    files["Metadata/model_settings.config"] = ET.tostring(config)
+    with ZipFile(p, "w") as z:
+        for name, payload in files.items():
+            z.writestr(name, payload)
+    result = tmp_path / "result.json"
+    data = json.loads(result.read_bytes())
+    data["sliced_plates"][0]["objects"].append(
+        {
+            "name": "turned",
+            "bbox": {"x": 218, "y": -20, "z": 0, "width": 12, "depth": 16, "height": 0.8},
+        }
+    )
+    result.write_text(json.dumps(data))
+    turned = """; OBJECT_ID: 23
+; FEATURE: Outer wall
+; LINE_WIDTH: 0.4
+G1 X38.2 Y40.2
+G1 X49.8 E.2
+G1 Y55.8 E.2
+G1 X47.2 E.2
+G1 X38.2 Y42.8
+G1 Y40.2 E.2
+G1 X47.2 Y46
+G1 Y42.8 E.2
+G1 X44 E.2
+; FEATURE: Inner wall
+G1 X47.6 Y46
+G1 Y42.4 E.2
+G1 X44 E.2"""
+    path = tmp_path / "plate_1.gcode"
+    path.write_text(gcode().replace("; FEATURE: Bridge", turned))
+
+    def local_boxes(files):
+        files["Metadata/plate_1.json"] = json.dumps(
+            {
+                "bbox_objects": [
+                    {"name": "turned", "bbox": [38 + error, 40, 50 + error, 56]},
+                    {"name": "angle", "bbox": [10 + angle_dx, 20, 26 + angle_dx, 32]},
+                ]
+            }
+        ).encode()
+
+    angle_dx = error = 0
+    companion(p, alter=local_boxes)
+    report = verify_walls(p, tmp_path, {"turned": [MARK]})[1]
+    assert report["requested_checks"] == report["automatic_checks"] == 4
+    assert report["locations"][0]["plate_xy_mm"] == [47, 43]
+    error = 1
+    companion(p, alter=local_boxes)
+    with pytest.raises(UnverifiedPlacement, match="turned.*(disagree|Conflicting)"):
+        verify_walls(p, tmp_path)
+
+    # Each part individually fits its own estimate within 0.004 mm. The two
+    # measured origins differ by 0.012 mm, so no shared translation is valid.
+    angle_dx, error = 0.002, -0.002
+
+    def shifted(text, dx):
+        return re.sub(r"X([\d.]+)", lambda m: f"X{float(m[1]) + dx:g}", text)
+
+    path.write_text(shifted(gcode(), 0.006).replace("; FEATURE: Bridge", shifted(turned, -0.006)))
+    companion(p, alter=local_boxes)
+    with pytest.raises(UnverifiedPlacement, match="Plate 1, angle, turned.*Conflicting"):
+        verify_walls(p, tmp_path)
+
+
+def test_moved_component_and_build_transform_cancel(tmp_path):
+    p = project(tmp_path)
+
+    def split_transform(files):
+        key = "3D/3dmodel.model"
+        model = ET.fromstring(files[key])
+        model.find("resources/object").set("id", "2")
+        parent = ET.SubElement(model.find("resources"), "object", id="1")
+        ET.SubElement(
+            ET.SubElement(parent, "components"),
+            "component",
+            objectid="2",
+            transform="1 0 0 0 1 0 0 0 1 3 7 0",
+        )
+        model.find("build/item").set("transform", "1 0 0 0 1 0 0 0 1 7 13 0")
+        files[key] = ET.tostring(model)
+
+    companion(p, alter=split_transform)
+    assert verify_walls(p, tmp_path)[0]["status"] == "verified"
 
 
 @pytest.mark.parametrize(
@@ -98,6 +376,7 @@ def test_both_layers_and_local_height_request(tmp_path):
 def test_interruptions_block_second_plate(tmp_path, cut):
     p = project(tmp_path, 2)
     (tmp_path / "plate_2.gcode").write_text(gcode(cut))
+    companion(p)
     with pytest.raises(InterruptedWall, match=r"Plate 2, angle, layer 2.*inner wall"):
         verify_walls(p, tmp_path)
 
@@ -116,9 +395,11 @@ def test_first_layer_seam_and_missing_last_layer(tmp_path):
     p = project(tmp_path)
     f = tmp_path / "plate_1.gcode"
     f.write_text(gcode("G1 E-1", 1))
+    companion(p)
     with pytest.raises(InterruptedWall, match="layer 1"):
         verify_walls(p, tmp_path)
     f.write_text(gcode().rsplit("; CHANGE_LAYER", 1)[0])
+    companion(p)
     with pytest.raises(ValueError, match="incomplete Studio layers"):
         verify_walls(p, tmp_path)
 
@@ -131,13 +412,14 @@ def test_missing_or_incorrect_label_and_absolute_extrusion(tmp_path):
         gcode().replace("; OBJECT_ID: 17", ""),
     ]:
         (tmp_path / "plate_1.gcode").write_text(text)
+        companion(p)
         with pytest.raises(ValueError, match="label"):
             verify_walls(p, tmp_path)
 
 
 def test_runs_do_not_link_labels():
     data = gcode("; start printing object, unique label id: 18\n; FEATURE: Inner wall")
-    layer = list(layers(data.splitlines(), {"17", "18"}))[-1]
+    layer = list(layers(data.splitlines(), {"17", "18"}))[1]
     assert len(layer.runs["17"][-1][1]) == 2 and len(layer.runs["18"][0][1]) == 2
 
 

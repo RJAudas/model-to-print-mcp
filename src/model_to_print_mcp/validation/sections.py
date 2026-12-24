@@ -5,10 +5,19 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 
 IDENTITY = "1 0 0 0 1 0 0 0 1 0 0 0"
+POSITION_TOLERANCE = 0.005  # mm, includes Studio's mesh and G-code rounding
 
 
 def metadata(node):
     return {m.get("key"): m.get("value") for m in node.findall("metadata")}
+
+
+def identity(node):
+    """Conflicting identifiers must not silently collapse to the last XML value."""
+    values = metadata(node)
+    if len(values) != len(node.findall("metadata")):
+        raise ValueError("Duplicate model or plate metadata.")
+    return values
 
 
 def transform(node):
@@ -82,7 +91,7 @@ def contours(triangles, height):
 
 
 class Instance:
-    def __init__(self, archive, model, obj, item, info):
+    def __init__(self, archive, model, obj, item, info, plate_origin):
         self.name = info["name"]
         self.pose = transform(item)
         pieces = []
@@ -102,15 +111,25 @@ class Instance:
             raise ValueError("Empty mesh in project.")
         self.origin = [min(v[i] for vs, _ in pieces for v in vs) for i in range(3)]
         positioned = [([apply(self.pose, v) for v in vs], fs) for vs, fs in pieces]
+        self.positioned = positioned
         box = info["bbox"]
         self.height = box["height"]
         self.offset = []
         for i, (key, extent) in enumerate(zip("xyz", ("width", "depth", "height"))):
             values = [v[i] for vs, _ in positioned for v in vs]
-            if abs(max(values) - min(values) - box[extent]) > 0.005:
+            if not all(map(math.isfinite, values)) or not (
+                math.isfinite(box[key]) and math.isfinite(box[extent])
+            ):
+                raise ValueError(f"Invalid position for {self.name}.")
+            if abs(max(values) - min(values) - box[extent]) > POSITION_TOLERANCE:
                 raise ValueError(f"Cannot match {self.name} to slice dimensions.")
-            self.offset.append(box[key] - min(values))
-        if abs(box["z"]) > 0.005:
+            shift = box[key] - min(values)
+            if abs(shift) > POSITION_TOLERANCE:
+                raise ValueError(f"Project and slice disagree on the position of {self.name}.")
+            # A float32 report can lose precision far from the first plate.
+            # Use it to validate the pose, not to move the mesh a second time.
+            self.offset.append(-plate_origin[i] if i < 2 else shift)
+        if abs(box["z"]) > POSITION_TOLERANCE:
             raise ValueError("Expected a part on the bed.")
         self.pending = []
         self.active = {}
@@ -122,6 +141,17 @@ class Instance:
                 if hi > lo:
                     self.pending.append((lo, hi, tri))
         self.pending.sort(key=lambda row: row[0], reverse=True)
+
+    def matches(self, other):
+        """Studio can move a translation between the component and the build item."""
+        if self.name != other.name or len(self.positioned) != len(other.positioned):
+            return False
+        for (vs, fs), (ws, gs) in zip(self.positioned, other.positioned):
+            if fs != gs or len(vs) != len(ws):
+                return False
+            if any(math.dist(a, b) > POSITION_TOLERANCE for a, b in zip(vs, ws)):
+                return False
+        return True
 
     def xy(self, point):
         """From part-local print XY, measured from its bounding minimum, to plate XY."""
@@ -138,37 +168,71 @@ class Instance:
         return contours((tri for hi, tri in self.active.values()), z)
 
 
-def plate_numbers(archive):
+def project_plates(archive):
+    """List plate assignments in project order and account for every printable item."""
     config = ET.fromstring(archive.read("Metadata/model_settings.config"))
-    return sorted(metadata(p)["plater_id"] for p in config.findall("plate"))
+    model = ET.fromstring(archive.read("3D/3dmodel.model"))
+    names = {o.get("id"): metadata(o).get("name") for o in config.findall("object")}
+    counts = defaultdict(int)
+    available = set()
+    for item in model.findall("{*}build/{*}item"):
+        key = item.get("objectid")
+        if item.get("printable", "1") not in ("0", "false"):
+            available.add((key, str(counts[key])))
+        counts[key] += 1
+    for plate in config.findall("plate"):
+        number = metadata(plate).get("plater_id")
+        parts = []
+        problem = None
+        for node in plate.findall("model_instance"):
+            data = metadata(node)
+            key = data.get("object_id")
+            ref = (key, data.get("instance_id"))
+            parts.append(names.get(key))
+            if ref not in available:
+                problem = "Duplicate or unknown build instance."
+            available.discard(ref)
+        yield number, parts, problem
+    if available:
+        missing = [names.get(key) or f"object {key}" for key, _ in sorted(available, key=str)]
+        yield None, missing, "Printable build instance has no plate assignment."
 
 
-def instances(archive, plate):
+def instances(archive, plate, plate_origin=(0.0, 0.0)):
     config = ET.fromstring(archive.read("Metadata/model_settings.config"))
     model = ET.fromstring(archive.read("3D/3dmodel.model"))
     if model.get("unit", "millimeter") != "millimeter":
         raise ValueError("Expected a millimeter project.")
     objects = {o.attrib["id"]: o for o in model.findall("{*}resources/{*}object")}
-    names = {o.attrib["id"]: metadata(o)["name"] for o in config.findall("object")}
+    names = {o.attrib["id"]: o for o in config.findall("object")}
+    if len(objects) != len(model.findall("{*}resources/{*}object")) or len(names) != len(
+        config.findall("object")
+    ):
+        raise ValueError("Duplicate model object ID.")
     items = defaultdict(list)
     for item in model.findall("{*}build/{*}item"):
         items[item.attrib["objectid"]].append(item)
     number = str(plate["id"])
-    selected = [p for p in config.findall("plate") if metadata(p)["plater_id"] == number]
+    selected = [p for p in config.findall("plate") if metadata(p).get("plater_id") == number]
     if len(selected) != 1:
         raise ValueError(f"Cannot identify project plate {number}.")
+    linked = identity(selected[0]).get("gcode_file")
+    if linked and linked != f"Metadata/plate_{number}.gcode":
+        raise ValueError("Plate points to another G-code file.")
     by_name = {o["name"]: o for o in plate["objects"]}
     if len(by_name) != len(plate["objects"]):
         raise ValueError("Use unique object names per plate for bend verification.")
     found = {}
     for node in selected[0].findall("model_instance"):
-        data = metadata(node)
+        data = identity(node)
         key, label = data["object_id"], data["identify_id"]
-        name = names[key]
+        name = identity(names[key])["name"]
         index = int(data["instance_id"])
-        if label in found or name not in by_name or not 0 <= index < len(items[key]):
+        if not label or label in found or name not in by_name or not 0 <= index < len(items[key]):
             raise ValueError(f"Ambiguous object label on plate {number}.")
-        found[label] = Instance(archive, model, objects[key], items[key][index], by_name.pop(name))
+        found[label] = Instance(
+            archive, model, objects[key], items[key][index], by_name.pop(name), plate_origin
+        )
     if by_name or not found:
         raise ValueError("Missing model instances in wall check.")
     return found
