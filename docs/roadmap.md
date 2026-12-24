@@ -19,6 +19,20 @@ The matrix below specifies the controlled cases. Keep its measurements out of na
 
 For each run, record the versions and setup, observed behavior, any failed step, and the smallest reproducible case. Fix regressions and add tests before expanding the tool set. A physical fit or load test needs separate evidence.
 
+## TODO · Design for printing by default and pause for review before slicing
+
+For modeling requests in Model to Print, assume the maker wants a printable design unless they specify another purpose. The maker should be able to ask for a part without spelling out printability or the review step.
+
+- Design for the intended load, print orientation, wall continuity, fit and support access. Check the mesh and any requested motion. Present the design in Blender with key dimensions, assumptions and unresolved risks. Leave actual toolpath claims until after slicing.
+- Wait for the maker to approve the current design for slicing. With Studio configured, [`export_stl`](tools.md) starts a test slice, so pause **before that call**. Cover background slices too. If the design changes, repeat the affected checks and return to review.
+- After approval, slice in Bambu Studio, verify Arachne and the required wall paths, and return the project for preview. Approval to slice never authorizes printing.
+
+**Acceptance test**
+
+> Design a small two-piece dovetail slide in Blender.
+
+In a fresh session, verify that the model is designed for printing and presented for review with zero slicer runs. Request a change and verify it returns to review. Approve slicing and verify that only the revised model is sliced and nothing goes to a printer. Update the maker skill and check whether the server needs a separate approval step to enforce this behavior.
+
 ## 1 · Verify an existing slice without Blender
 
 **First implementation priority.** Expose the existing wall checker through a read-only MCP tool. Start Blender Lab only when a client requests a Blender operation. Keep the current five tools and their motion requirements intact.
