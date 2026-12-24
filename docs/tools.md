@@ -6,12 +6,14 @@ All distances are millimeters. Use a saved file, a metric scene with scale lengt
 
 ## Inspect and generate
 
-- `inspect_scene()` reads the active target, file, scene, mode, scale, Blender version, object IDs, names, selection and world dimensions. It works before editing prerequisites are met. It does not save anything.
-- `create_dovetail_slide(target_id, rail_mm=36, carriage_mm=10, gap_mm=0.25, collection="Dovetail")` requires a new simple collection name. Use a 1 mm or longer carriage, a rail at least 5 mm longer and at most 1,000 mm, and a horizontal gap per side of 0.01–1 mm. The return value includes `rail_id`, `carriage_id`, measured parts, gap and recovery filename.
+- `inspect_scene()` reads the active target, file, scene, mode, scale, Blender version, object IDs, names, selection and world dimensions. It works before editing prerequisites are met. It does not save anything. Use `objects[].dimensions_mm` for the evaluated mesh extents along world X, Y and Z. A null value means the dimensions are unavailable. These extents do not measure gaps between surfaces.
+- `create_dovetail_slide(target_id, rail_mm=36, carriage_mm=10, gap_mm=0.25, collection="Dovetail")` requires a fresh collection name. Use 1–40 ASCII letters, digits, underscores or hyphens, starting with a letter or digit. Use a 1 mm or longer carriage, a rail at least 5 mm longer and at most 1,000 mm, and a horizontal gap per side of 0.01–1 mm. The return value includes `rail_id`, `carriage_id`, measured parts, gap and recovery filename.
 
 The rail starts at X = 0. Its base spans Y = ±8 and Z = 0–2. Its head widens from Y = ±3 at Z = 2 to Y = ±5 at Z = 6. The carriage starts at X = 5. Its outside width is 14 and height is 6.5. The cavity offsets each flank horizontally at the same Z. The demonstration uses the same nominal value for the vertical gaps. No universal tolerance is implied.
 
 Creating parts saves a recovery copy in the private state directory before editing. The maker decides when to save the open project. Renames and selections do not substitute new geometry for the original objects.
+
+For example, a live rail measuring 48 × 16 × 6 mm needs a 49 × 17 mm tray opening for 0.5 mm clearance on each side. The agent can use this measurement to model a tray directly. The dovetail generator only creates its own rail and carriage. Existing parts can go straight to mesh and motion checks.
 
 ## Check and sample
 

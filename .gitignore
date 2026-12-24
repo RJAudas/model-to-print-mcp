@@ -6,8 +6,42 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+
+# Local client and editor settings
 .codex/
+.vscode/
+.idea/
+*.code-workspace
+config.toml
+*.local.toml
+
+# Credentials and private keys
 .env*
+.netrc
+_netrc
+.pypirc
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa
+id_ed25519
+
+# Local demo, motion journals and resolved Studio profiles
+print-demo-local/
+.model-to-print-mcp/
+.blender-print-mcp/
+private-state/
+bridge-*.lock
+studio-profiles/
+machine.json
+process.json
+filament.json
+
+# Models and generated output
 *.blend*
 *.stl
 *.3mf

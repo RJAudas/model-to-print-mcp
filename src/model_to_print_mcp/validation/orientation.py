@@ -159,8 +159,17 @@ def orient(path, part, axis=None, *, build=None, load=None):
     data = bytearray(path.read_bytes())
     choices = candidates(data, part)
     preferred, review = find_profile(data, part, axis)
-    if (axis or part["slide"]) and (preferred == load or (build and build != preferred)):
-        raise ValueError("Build or load direction conflicts with the required profile.")
+    if axis or part["slide"]:
+        if preferred == load:
+            raise ValueError(
+                f"{path.name} has load axis {load} along the required profile's build direction. "
+                "The load must stay in the layer plane. Review the design before exporting."
+            )
+        if build and build != preferred:
+            raise ValueError(
+                f"{path.name} cannot use build direction {build}. The profile requires {preferred}. "
+                "Omit the build override to use the required direction."
+            )
     if build and build[-1] == load:
         raise ValueError("The specified load must stay in the layer plane.")
     if preferred == load:

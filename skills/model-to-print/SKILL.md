@@ -13,17 +13,23 @@ For a manual test request, give the maker an editable, everyday prompt and a sep
 
 ## Establish the target
 
-Call `inspect_scene` first. Match file, scene, selected objects and dimensions to the request. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
+Call `inspect_scene` first. Match the connected file, scene, objects and selection to the request. A valid target can still be the wrong project. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
+
+Use `objects[].dimensions_mm` for the evaluated mesh's overall world X, Y and Z extents. Use the live measurement when sizing a mating part. Names, earlier exports and notes can be stale. A missing value or an internal clearance needs different evidence.
 
 Use the active selection and scene context for everyday requests such as “get this ready to print.” Resolve internal IDs and fresh output names yourself. Ask only about missing choices that affect intent, fit or safety. The current generator creates dovetail slides. Other shapes can be checked as existing meshes. Explain capability gaps before proposing a different modeling route. Straight travel cannot verify rotation or screw engagement.
 
-For a requested slide, use `create_dovetail_slide` with the inspected target and a fresh collection name. Preserve the returned rail and carriage IDs. Report gaps as horizontal millimeters per side. The example gap is specific to the demonstration.
+Prefer a suitable MCP operation before writing a script or importing server internals. Use direct modeling for geometry the tools cannot create. Explain any relevant limitation and reuse the available checks on the actual live parts. Do not repeat a measurement just to call a tool.
+
+When using another modeler, state which checks it actually performed and which ones remain unavailable through MCP. Keep the evidence with the result. A design allowance or animated preview cannot establish that two parts move without collisions.
+
+Use `create_dovetail_slide` only for a new dovetail matching the generator's profile. For an unsized sample, the defaults provide a reference design. Respect requested dimensions. Choose a fresh collection name without spaces and preserve the rail and carriage IDs. Report gaps as horizontal millimeters per side. Changing the gap changes the fit. For an existing rail, lid or other slider, inspect the actual parts and check their motion directly.
 
 ## Choose the checks
 
 - Call `check_mesh` with the IDs to export. A selected bracket can use the resulting job directly. Explain defects per part if no job was issued.
 - For generated slides or requested travel, use `sample_linear_motion` on that job. Identify the moving part, every fixed part including stops, signed world axis, distance and step. The generated carriage moves against its rail. Include obstacles even when they will stay out of the STL files.
-- Report the sample interval, first blocked position and obstacle when present. Distinguish contact from positive volume. A clear result covers the tested positions only. Leave clearance, retention, strength and physical fit unverified unless supported by separate evidence.
+- Report the sample interval, first blocked position and obstacle when present. Use the overlap at that position to guide a revision when requested. Distinguish contact from positive volume. A clear result covers the tested positions only. Leave clearance, retention, strength and physical fit unverified unless supported by separate evidence.
 
 ## Finish safely
 
@@ -31,7 +37,9 @@ On a failed or incomplete test, name the affected parts, show the measurement an
 
 Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
 
-Call `export_stl` with the passing job and a fresh folder name. Lead with `studio_project.path` and instruct the maker to open the 3MF as a project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created and prepare an editable Arachne project using the available local workflow before claiming a Studio handoff. Never skip an obstacle, shorten the test or bypass a refused export.
+With Studio configured, `export_stl` runs a test slice. If the maker asks for review first, wait for approval before calling it. Supply the passing job and a new folder name such as `bracket_01`, without a path. Returned paths are relative to the configured output root. Only link to a local file if you know its actual location.
+
+Lead with `studio_project.path` and instruct the maker to open the 3MF as a project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created and prepare an editable Arachne project using the available local workflow before claiming a Studio handoff. Never skip an obstacle, shorten the test or bypass a refused export.
 
 ## Review the print pose
 

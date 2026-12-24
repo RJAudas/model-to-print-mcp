@@ -44,6 +44,26 @@ def test_tool_inventory_and_packaging():
         validate_schema(tools)
 
 
+def test_discovery_explains_reusable_results_and_export_destination():
+    # Clients without the maker skill see tools/list before they have any example data.
+    tools = {tool.name: tool for tool in run(mcp.list_tools())}
+    assert "screw motion" in mcp.instructions
+    assert "dimensions_mm" in tools["inspect_scene"].description
+    assert "job_id" in tools["check_mesh"].description
+    assert "first_blocked_mm" in tools["sample_linear_motion"].description
+    export = tools["export_stl"]
+    assert "slic" in export.description.lower()
+    assert "unchecked" in export.description.lower()
+    folder = export.inputSchema["properties"]["folder"]
+    assert "name" in folder["description"].lower()
+    assert "path" in folder["description"].lower()
+    collection = tools["create_dovetail_slide"].inputSchema["properties"]["collection"]
+    assert collection["default"] == "Dovetail"
+    for field in (folder, collection):
+        assert "spaces" in field["description"]
+        assert field["pattern"] == "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -168,6 +188,17 @@ def test_block_reconnect_and_recover(service, tmp_path):
     assert len(batch["files"]) == 2
     with pytest.raises(ValueError):
         run(s.export(key, "valid"))
+
+
+def test_reverse_sweep_explains_required_motion_after_recheck(service):
+    service.lab.fail_motion = False
+    assert sample(service, job(service))["passed"]
+    key = job(service)
+    with pytest.raises(ValueError, match="axis X, travel 2 mm, step 1 mm"):
+        run(service.sample(key, moving="1", fixed=["2", "3"], axis="-X", travel_mm=2, step_mm=1))
+    with pytest.raises(ValueError, match="motion check"):
+        run(service.export(key, "unverified"))
+    assert sample(service, key)["passed"]
 
 
 def test_rename_preserves_motion_requirements(service, tmp_path, monkeypatch):

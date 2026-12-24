@@ -1,45 +1,69 @@
 # Model to Print MCP
 
-Model to Print MCP connects 3D modeling, mechanical checks and print preparation through one local MCP server. Its first integrations are **Blender** for mesh modeling and **Bambu Studio** for slicing.
+**Model to Print helps AI agents design printable parts with fewer rounds of trial and error.** It pairs guidance on fit, load paths and print orientation with checks on the model and the slicer's actual output.
 
-The five current tools work with a live Blender scene. They check solids, build a dovetail slide, test linear travel and export oriented print copies. With [Studio configured](docs/windows.md), an export also produces an editable **Arachne 3MF** and checks the sliced walls at critical bends.
+A maker should be able to describe how a part needs to work without knowing which Blender commands to run or which slicer settings to try. An agent should be able to reuse what worked on a similar part, explain where that experience applies and catch a bad assumption before it costs another print.
 
-The [architecture](docs/architecture.md) describes how native CAD constraints and shared print checks fit together. The [roadmap](docs/roadmap.md) starts with interactive testing on Blender 5.3.1, then independent print checks through MCP. [Offline project and toolpath checks](docs/print-orientation.md) are available from the command line today.
+**Early development.** The local Model Context Protocol (MCP) server works with Blender and, optionally, Bambu Studio. It measures and checks existing meshes, generates one family of dovetail slides and prepares print files. Agents can build other shapes with their own modeling code. The server sends nothing to a printer.
 
-## Example request
+[Windows setup](docs/windows.md) · [Feature comparison](docs/feature-comparison.md) · [Tool reference](docs/tools.md) · [Roadmap](docs/roadmap.md)
 
-> Can you make a small dovetail slide I can print and check that it slides?
+## For makers
 
-Try the [manual prompts and expected results](docs/manual-testing.md) in a new session you control. For an exact regression, the demo also accepts a fully specified request.
+Describe the intended use, anything the part must fit and any constraints you already know. Include a printer, material or load direction if it matters to the design. You can ask to review the model before slicing.
 
-> In the open SlideDemo scene, create a 36 mm rail and a 10 mm carriage. Check both meshes and move the carriage 16 mm along +X in 1 mm steps against the rail. Export the two parts to a new folder named clean-run if every required check passes.
+> Can you make a small dovetail slide I can print? I want the carriage to move freely by hand. Show me the design and check the travel before we slice it.
 
-The clear example produces 17 samples and two STLs. In the blocked example, both endpoints clear but a 1 mm cube first overlaps the carriage at 4 mm. That job must produce **no STL files**.
+Expect the agent to explain the dimensions and clearance it chose, what it tested and what still needs a physical trial. With that review request, the agent should pause before slicing. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF. Open the **3MF as a project** in Bambu Studio, review the settings and slice it to inspect the paths in Preview.
+
+If a check fails, the useful answer is specific. For example, “The carriage clears the rail through the sampled travel, but the first layer loses an outer wall at the bend.” That tells you where to investigate while keeping the requested fit intact.
+
+## For agents
+
+The [optional maker skill](skills/model-to-print/SKILL.md) guides design and troubleshooting. The server enforces its checks even when the skill is absent.
+
+1. **Start with the actual part.** Inspect the connected project, units, selection and live dimensions. Ask about missing requirements that would change the design. A part name or an old STL may be out of date.
+2. **Plan for printing before modeling.** Identify mating surfaces, intended motion, load paths, likely build orientation and access for support removal. Explain why a prior design's settings apply. State assumptions and distinguish a gap per side from the total allowance.
+3. **Reuse what applies.** Prefer a suitable MCP operation. Write custom Python when it helps create a new shape or measure something the tools cannot. Use the available checks on the resulting Blender meshes.
+4. **Diagnose failures before revising.** Include all relevant stops in motion checks. If a wall path breaks, inspect its layer, seam and print pose before changing geometry. Preserve the requested fit and repeat the full required checks after edits.
+5. **Report the evidence.** Separate design dimensions, sampled motion, sliced paths and physical results. Honor review requests before calling `export_stl`, which starts a test slice when Studio is configured. Explain any refusal and what remains unverified.
+
+### What reuse looks like
+
+In a [modeling comparison](docs/feature-comparison.md#what-the-session-comparison-showed), agents designed a storage tray with 0.5 mm of room on each side of a loose rail. When the rail grew from 48 to 57 mm in the live scene, its name still said 48 mm. Agents with and without the skill used the live measurement and changed the tray opening from 49 to 58 mm. They wrote the tray geometry themselves.
+
+The request supplied the clearance. The next challenge is helping an agent choose a starting allowance when the maker describes the desired fit and leaves the number open.
+
+## What the server does today
+
+| Tool | What it contributes |
+| --- | --- |
+| `inspect_scene` | Identifies the live file, scene, units, selection and object IDs. Returns evaluated mesh dimensions along world axes in millimeters for metric scenes. |
+| `create_dovetail_slide` | Saves a recovery copy and creates a matching rail and carriage with adjustable lengths and a horizontal gap per side. |
+| `check_mesh` | Checks evaluated solids and issues a job for the parts that passed together. |
+| `sample_linear_motion` | Tests a moving part against the specified fixed parts and reports overlap at each position, including the first obstruction. |
+| `export_stl` | Rechecks the job, compares print poses, verifies the exported copies and releases the batch together. With Studio configured, it also prepares and test-slices the editable project. |
+
+### Print orientation
+
+A channel may sit flat on its back yet leave each jaw joined to the base by a narrow contact between layers. Standing a suitable straight profile on end can let each layer run through both jaws and their backing. The server compares six bed faces and can account for a known load axis. Review stability, support access and the finish of mating faces.
+
+The Studio workflow uses Arachne and requests at least two wall loops. A requested loop count alone cannot show whether a wall continues around a loaded corner. The server traces separate outer and inner paths at detected inside bends and [additional marked turns](docs/print-orientation.md#verify-load-bearing-bends). A missing required path blocks the batch.
+
+### What passes mean
+
+A mesh pass covers [specific solid checks](docs/tools.md#check-and-sample). Zero overlap at the sampled positions can include surface contact. It leaves continuous clearance, retention and physical fit unproven. The reference slide's 0.25 mm horizontal gap per side is specific to that example. Neither the gap nor the wall count is a universal design rule.
+
+The server has no automatic mesh repair, screw-motion test or physical strength test. See the [feature comparison](docs/feature-comparison.md) for work that still requires a custom approach and the [offline utilities](docs/print-orientation.md) for checking existing files.
 
 ## Try the local demo
 
-1. Follow [Windows setup](docs/windows.md) to install Model to Print MCP and the matching Blender Lab server and add-on. For an existing checkout, see [the rename guide](docs/windows.md#updating-an-existing-installation). Read [the security limits](SECURITY.md) before starting the local bridge.
-2. Run [the two examples](examples/README.md) in separate disposable scenes. Check the exported dimensions in your slicer.
-3. For an existing model, select local mesh objects in a saved metric scene with one unit per millimeter. Ask Codex to inspect and check those parts before requesting an export. Include every obstacle when requesting a motion test.
+1. Read the [security limits](SECURITY.md) before starting the local bridge. Follow [Windows setup](docs/windows.md) to install Model to Print and the matching Blender Lab server and add-on. See [compatibility](NOTICE.md) and the [upgrade guide](docs/windows.md#updating-an-existing-installation).
+2. Use the standard server for everyday modeling. Confirm the bridge is connected to the intended Blender instance. Inspection works before saving. The other tools require a saved metric project in Object Mode with scale 0.001, one millimeter per Blender unit.
+3. Try the [maker-led prompts](docs/manual-testing.md) or the [controlled examples](examples/README.md). In the clear slide example, 17 positions pass and two STLs are released. In the blocked example, both endpoints clear but the first overlap occurs at 4 mm. The blocked job must release no files.
 
-| Tool | Purpose |
-| --- | --- |
-| `inspect_scene` | Return the file, scene, units, selection, names, IDs and dimensions. |
-| `create_dovetail_slide` | Add one rail and carriage to a new collection after saving a recovery copy. |
-| `check_mesh` | Check evaluated solids and start a job for the chosen parts. |
-| `sample_linear_motion` | Check a moving part against the specified stationary parts and report the first overlap. |
-| `export_stl` | Recheck the job, orient the print copies and release the verified files together. |
+## How we judge progress
 
-See [the contracts and limitations](docs/tools.md) and [testing guide](docs/testing.md). The optional [Codex skill](skills/model-to-print/SKILL.md) explains the workflow. Validation is enforced by the server even when the skill is absent.
+A useful change helps an agent make a better first choice, diagnose a specific failure or avoid repeating a known mistake across designs. Track first-attempt results, design revisions, slice retries, time to a verified handoff and first-print fit. Count a correctly refused export separately from a finished part. Lines of Python and MCP call counts alone cannot tell us whether a maker saved an iteration.
 
-## Print orientation
-
-Every export compares six bed faces for each existing or generated part. Tell the server the load direction when known. It looks for abrupt changes in contact between layers and checks individual roots on recognized straight profiles. The dovetail prints on end so each layer contains the jaws and their backing. Flipping the carriage onto its back removes the bridge but leaves a narrow joint between layers at each jaw. The assembly stays in place for travel checks.
-
-Open the 3MF **as a project** in Bambu Studio. STL cannot store slicer settings. The configured server writes the desktop process overrides, reopens the file for a test slice and checks for Arachne on every plate. It compares each layer of each part with the actual toolpaths. Detected inside bends and explicitly marked turns require an uninterrupted outer wall and a separate continuous inner wall. A missing path blocks the batch. See [how to mark load-bearing bends and read coverage](docs/print-orientation.md#verify-load-bearing-bends).
-
-## What passes mean
-
-A mesh pass covers specific topology and volume tests. A motion pass covers overlap at the sampled positions. Neither establishes continuous clearance, retention, minimum wall thickness or physical fit. The example gap of 0.25 mm per side is a fixture setting. The server does no automatic repair and sends nothing to a printer.
-
-The initial target is Windows 11 with Blender 5.2.6 LTS. See [compatibility and notices](NOTICE.md).
+See the [roadmap priorities](docs/roadmap.md#current-priorities), [testing guide](docs/testing.md) and [architecture](docs/architecture.md) for how to contribute and evaluate changes.

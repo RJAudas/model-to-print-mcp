@@ -169,13 +169,23 @@ def test_auto_stands_untagged_arms_on_end(tmp_path, flip):
     assert not pose["toolpaths_verified"]
 
 
+@pytest.mark.parametrize("build", ["Z", "-X"])
+def test_required_profile_explains_rejected_build_direction(tmp_path, build):
+    path = tmp_path / "fork.stl"
+    part = fork(path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=f"build direction {build}.*profile requires X"):
+        orient(path, part, axis="X", build=build)
+    assert path.read_bytes() == before
+
+
 def test_force_direction_and_signed_pose(tmp_path):
     path = tmp_path / "fork.stl"
     part = fork(path)
     before = path.read_bytes()
     with pytest.raises(ValueError, match="layer plane"):
         orient(path, part, load="Z", build="-Z")
-    with pytest.raises(ValueError, match="profile"):
+    with pytest.raises(ValueError, match="load axis X.*profile.*layer plane"):
         orient(path, part, axis="X", load="X")
     assert path.read_bytes() == before
     assert orient(path, part, load="X")["orientation"]["build_axis"][-1] != "X"

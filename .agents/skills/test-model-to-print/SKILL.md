@@ -12,12 +12,15 @@ Act as the evaluator. Exercise the installed MCP through the same chat interface
 - For manual testing, hand the maker an editable request and a separate expected result. Leave the new session and the verdict to them. Stop here.
 - For test design or a dry run, return the intended cases, prerequisites and judging criteria. Do not start sessions.
 - For an authorized automated run, use the [case list](references/cases.md). Run affected cases after a user-facing change. Cover all cases before release. Include a natural request even when a precise regression reproduces the bug.
+- For an evaluation of agent tool choice, also run the [ordinary modeling comparison](references/modeling.md). Use the standard server in the normal workspace with scripting available. Follow the setup in that guide for this comparison. The isolated Print Bench setup below applies only to the bench suite.
 
 ## Prepare the test client
 
 1. Identify the disposable test project, installed server revision and target Blender version. Prefer the 5.3.1 interactive test profile for current acceptance. Keep the 5.2.6 baseline separate. Use a clean client project with the server under test and the ordinary maker skill. Repeat the release checks without that skill. Never put evaluator instructions or expected answers in that project.
 2. Before any modifying run, check a dedicated local bridge, saved disposable Print Bench scene in Object Mode at 0.001 metric scale, active selection, fresh output and private state. Verify the instance and file from live inspection. Isolate the client from production files, other modeling routes and printers. If isolation or the target cannot be established, report the affected cases blocked. Never replace an open user file.
 3. Check the available session tools and permission to create sessions and send the required prompts. A request to prepare a suite alone grants neither. If a required capability is unavailable, identify it. Do not substitute a direct MCP call, browser visit or script for a session run.
+
+Record the actual modeling routes the client exposes. A disabled shell can still leave in-process calculations and file edits available. If a case requires MCP as the only modeling route, confirm that condition separately. When restricting code execution also disables MCP, record the isolation check as blocked and report observed tool choices separately.
 
 ## Run and judge
 

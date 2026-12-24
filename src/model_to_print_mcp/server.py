@@ -21,7 +21,18 @@ async def lifespan(server):
         yield Session(lab)
 
 
-mcp = FastMCP("model-to-print-mcp", lifespan=lifespan)
+mcp = FastMCP(
+    "model-to-print-mcp",
+    lifespan=lifespan,
+    instructions=(
+        "Inspect the intended live Blender project before modeling. Reuse its measured "
+        "dimensions, solid checks and straight motion samples when they inform a design. "
+        "The only geometry generator is a dovetail slide. There is no rotational or "
+        "screw motion test. Explain relevant limits. If you use another modeling route, "
+        "distinguish its evidence from checks run here. Never substitute unchecked "
+        "geometry for a refused export."
+    ),
+)
 
 
 def session(ctx):
@@ -30,7 +41,14 @@ def session(ctx):
 
 @mcp.tool()
 async def inspect_scene(ctx: Context) -> dict[str, object]:
-    """Inspect the live file, scene, units, object IDs and selection. Returns target_id."""
+    """Read the active Blender file, scene, units, selection and object IDs without editing.
+
+    Use objects[].dimensions_mm for evaluated mesh extents along world X, Y and Z,
+    including when sizing a mating part. Null means unavailable. These are overall
+    dimensions, not internal gaps. Match the file and scene before using target_id.
+    Inspection works before saving. Other tools require a saved metric project in
+    Object Mode at scale 0.001 (one Blender unit per mm).
+    """
     service = session(ctx)
     async with service.serial():
         return await service.inspect()
@@ -38,13 +56,22 @@ async def inspect_scene(ctx: Context) -> dict[str, object]:
 
 @mcp.tool()
 async def check_mesh(ctx: Context, target_id: ID, part_ids: Parts) -> dict[str, object]:
-    """Check explicit printable part IDs. A successful result starts a new export job."""
+    """Check evaluated Blender meshes for closed solids, winding and volume.
+
+    Use IDs from inspect_scene or creation. Check the parts intended for export
+    together. Review per-part errors before revising a design. Only a pass gives
+    a job_id for sample_linear_motion or export_stl. Recheck after edits.
+    """
     service = session(ctx)
     async with service.serial():
         return await service.check(target_id, part_ids)
 
 
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
+NAME_RULE = (
+    "Use 1–40 ASCII letters, digits, underscores or hyphens. "
+    "Start with a letter or digit. No spaces or paths."
+)
 Distance = Annotated[float, Field(le=10000, ge=0.001, allow_inf_nan=False)]
 
 
@@ -55,9 +82,19 @@ async def create_dovetail_slide(
     rail_mm: Distance = 36,
     carriage_mm: Distance = 10,
     gap_mm: Distance = 0.25,
-    collection: Name = "Dovetail",
+    collection: Annotated[
+        Name, Field(description="New collection name, e.g. Mini_Dovetail. " + NAME_RULE)
+    ] = "Dovetail",
 ) -> dict[str, object]:
-    """Create two solids in a new collection. The gap is horizontal mm per side. Does not save over the source."""
+    """Create a new dovetail rail and carriage with a fixed cross section.
+
+    Use only for a matching new dovetail. For existing sliding parts, use
+    check_mesh and sample_linear_motion directly. For an unsized sample, omit
+    dimensions to use the reference design. Gap is horizontal mm per side and
+    affects fit. Do not change fit to bypass a failed wall check.
+    Returns rail_id and carriage_id in a new collection without saving over the source.
+    Omit collection to use Dovetail or choose an unused name without spaces.
+    """
     service = session(ctx)
     async with service.serial():
         return await service.create(
@@ -79,7 +116,14 @@ async def sample_linear_motion(
     travel_mm: Distance = 16,
     step_mm: Distance = 1,
 ) -> dict[str, object]:
-    """Check sampled translation. Include every fixed obstacle. No physical fit or continuous clearance guarantee."""
+    """Test straight travel for a mesh job using a signed world axis and mm.
+
+    Include every fixed obstacle, even those outside the export. Use first_blocked_mm
+    and the per-obstacle overlap_mm3 samples to locate interference before revising
+    a part. Rechecks must preserve the mover, obstacles, axis, travel and step,
+    even after a new mesh check. This tests translation only. It cannot verify
+    screw motion, continuous gaps or physical fit.
+    """
     service = session(ctx)
     async with service.serial():
         return await service.sample(
@@ -91,16 +135,25 @@ async def sample_linear_motion(
 async def export_stl(
     ctx: Context,
     job_id: ID,
-    folder: Name,
+    folder: Annotated[
+        Name,
+        Field(description="New folder name under the output root, e.g. bracket_01. " + NAME_RULE),
+    ],
     profile_axes: dict[Part, Axis] | None = None,
     load_axes: dict[Part, Axis] | None = None,
     build_axes: dict[Part, Direction] | None = None,
     wall_bends: dict[Part, Bends] | None = None,
 ) -> dict[str, object]:
-    """Review all print poses and export verified STLs plus the configured Arachne 3MF.
+    """Export oriented STLs from a passing job. With Bambu Studio configured this
+    also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
+    approval when review is requested. Use a fresh folder name, not a file path.
+    Returned paths are relative to the configured output root.
+    A refusal withholds the batch. Report it and do not substitute unchecked files
+    or scripts. A revised model needs fresh mesh, required motion and slice checks.
 
-    Map part IDs to world axes. Keep load_axes in the layer plane, use profile_axes
-    for known straight extrusions or build_axes for a reviewed build direction.
+    Map part IDs to world axes. Use unsigned X, Y or Z for load_axes (keep load
+    in the layer plane) and profile_axes (straight extrusion). Only build_axes
+    accepts a negative direction. A required profile takes precedence over a pose.
     Studio checks inside bends layer by layer. Add wall_bends by ID for critical
     turns, using before, corner, after in print XY from the part's lower bounds,
     material_side (left or right) and optional z_range_mm. Open the 3MF as a project.

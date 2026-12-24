@@ -178,11 +178,14 @@ class Session:
         fixed = request["fixed"]
         motion = {k: request[k] for k in ("travel_mm", "step_mm", "axis")}
         for prev in self.required(job):
+            original = prev["motion"]
             require(
-                motion == prev["motion"]
+                motion == original
                 and self.matches(parts[moving], prev["moving"])
                 and all(any(self.matches(parts[k], m) for k in fixed) for m in prev["fixed"]),
-                "Repeat the original motion and include every recorded obstacle.",
+                "Repeat the original motion with the same mover and every recorded obstacle "
+                f"(axis {original['axis']}, travel {original['travel_mm']} mm, "
+                f"step {original['step_mm']} mm). A new mesh check does not reset this requirement.",
             )
         entry = {
             "exports": [self.marker(p) for p in job["parts"].values()],

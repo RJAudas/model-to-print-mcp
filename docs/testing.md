@@ -39,6 +39,12 @@ After a user-facing change, run the affected [session cases](../.agents/skills/t
 
 Build the [Print Bench fixture](../examples/README.md#print-bench-for-session-uat) separately from SlideDemo. Keep the setup and scoring notes in the evaluator session. A run that only creates chats or calls the server directly leaves session UAT pending. Report which cases ran and retain failed examples. Verify desktop-only claims separately.
 
+## Check voluntary tool use
+
+Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) in the normal modeling workspace with the standard server and scripting available. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.
+
+Trace a reusable tool result to a design decision and verify the resulting geometry. Preserve the first failure, fix the confirmed cause, then repeat the request in a fresh session. Avoid using raw call counts or the dedicated dovetail generator as evidence of reusable modeling.
+
 ## Slicer check
 
 With the default Studio environment above, run `uv run --locked python tests/studio_bends.py`. The straight L, laterally sloped L and rounded inside corner each require two walls on 20 layers. The thin control must be refused. The live test also compares a plain bracket without an inside turn with an explicitly marked exterior turn. The unit fixtures check missing layers and plates, separation of labels, both extrusion directions and interruptions on the first and last layers.

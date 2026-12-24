@@ -108,7 +108,9 @@ def verify_plate(archive, plate, gcode, diameter, marks):
                     raise InterruptedWall(
                         f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm. "
                         f"Two continuous walls required. {problem.capitalize()}. "
-                        "Review the seam, wall thickness and print pose, then reslice."
+                        "Review the seam, wall thickness and print pose, then reslice. "
+                        "Do not offer unchecked substitutes. Geometry changes require "
+                        "fresh mesh and applicable motion checks."
                     )
                 # Bound the MCP response even on a slanted part with new XY
                 # at every layer. The check itself always covers every probe.
