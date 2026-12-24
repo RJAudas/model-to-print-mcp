@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from filelock import FileLock, Timeout
 
+from ..settings import setting, state_directory
+
 
 def require(condition, reason):
     if not condition:
@@ -41,9 +43,7 @@ class Session:
         self.gate = asyncio.Lock()
         self.scene = None
         self.jobs = {}
-        self.state = Path(
-            os.environ.get("BLENDER_PRINT_STATE", Path.home() / ".blender-print-mcp")
-        ).resolve()
+        self.state = state_directory()
         self.state.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(
             str(self.state / ("bridge-" + os.getenv("BLENDER_MCP_PORT", "9876") + ".lock"))
@@ -316,7 +316,7 @@ class Session:
                 "A complete passing motion check is required.",
             )
             checks = tested["fingerprints"]
-        root = Path(os.getenv("BLENDER_PRINT_OUTPUT", ""))
+        root = Path(setting("OUTPUT") or "")
         require(
             root.is_absolute() and not str(root).startswith("\\\\"),
             "Configure an absolute local output folder.",

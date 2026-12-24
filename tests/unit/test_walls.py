@@ -6,9 +6,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from blender_print_mcp.validation.bends import automatic, continuous, specified
-from blender_print_mcp.validation.toolpaths import arc, layers
-from blender_print_mcp.validation.walls import InterruptedWall, WallBend, verify_walls
+from model_to_print_mcp.validation.bends import automatic, continuous, specified
+from model_to_print_mcp.validation.toolpaths import arc, layers
+from model_to_print_mcp.validation.walls import InterruptedWall, WallBend, verify_walls
 
 # A 3 mm L, translated by (10,20) on the plate. The inside turn is at (13,23).
 PROFILE = [(0, 0), (16, 0), (16, 3), (3, 3), (3, 12), (0, 12)]

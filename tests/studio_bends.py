@@ -6,9 +6,9 @@ import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from blender_print_mcp.studio import make_project
-from blender_print_mcp.validation.orientation import orient
-from blender_print_mcp.validation.walls import InterruptedWall
+from model_to_print_mcp.studio import make_project
+from model_to_print_mcp.validation.orientation import orient
+from model_to_print_mcp.validation.walls import InterruptedWall
 
 
 def bracket(path, thickness, shift, radius):
@@ -59,7 +59,7 @@ def exercise(thickness=3, shift=0, radius=0):
 
 
 if __name__ == "__main__":
-    if not all(os.getenv(k) for k in ("BLENDER_PRINT_STUDIO", "BLENDER_PRINT_PROFILES")):
+    if not all(os.getenv(k) for k in ("MODEL_TO_PRINT_STUDIO", "MODEL_TO_PRINT_PROFILES")):
         raise SystemExit("Set both Studio variables for the P3C reference profiles.")
     exercise()
     exercise(shift=0.8)

@@ -1,6 +1,12 @@
-# Blender Print MCP
+# Model to Print MCP
 
-Inspect printable parts in an open Blender scene, build a dovetail slide, test linear travel and export verified print copies. The [Bambu Studio setup](docs/windows.md) produces an editable **Arachne 3MF** alongside one binary STL per part. This independent project exposes five tools to Codex through a local MCP server.
+Model to Print MCP connects 3D modeling, mechanical checks and print preparation through one local MCP server. Its first integrations are **Blender** for mesh modeling and **Bambu Studio** for slicing.
+
+The five current tools work with a live Blender scene. They check solids, build a dovetail slide, test linear travel and export oriented print copies. With [Studio configured](docs/windows.md), an export also produces an editable **Arachne 3MF** and checks the sliced walls at critical bends.
+
+The [architecture and roadmap](docs/architecture.md) describe how a future CAD integration can keep its native constraints while sharing print checks with mesh designs. Independent slicing through MCP and native CAD editing are planned. [Offline project and toolpath checks](docs/print-orientation.md) are available from the command line today.
+
+## Example request
 
 > In the open SlideDemo scene, create a 36 mm rail and a 10 mm carriage. Check both meshes and move the carriage 16 mm along +X in 1 mm steps against the rail. Export the two parts to a new folder named clean-run if every required check passes.
 
@@ -8,7 +14,7 @@ The clear example produces 17 samples and two STLs. In the blocked example, both
 
 ## Try the local demo
 
-1. Follow [Windows setup](docs/windows.md) to install the print server and the matching Blender Lab server and add-on. Read [the security limits](SECURITY.md) before starting the local bridge.
+1. Follow [Windows setup](docs/windows.md) to install Model to Print MCP and the matching Blender Lab server and add-on. For an existing checkout, see [the rename guide](docs/windows.md#updating-an-existing-installation). Read [the security limits](SECURITY.md) before starting the local bridge.
 2. Run [the two examples](examples/README.md) in separate disposable scenes. Check the exported dimensions in your slicer.
 3. For an existing model, select local mesh objects in a saved metric scene with one unit per millimeter. Ask Codex to inspect and check those parts before requesting an export. Include every obstacle when requesting a motion test.
 
@@ -20,7 +26,7 @@ The clear example produces 17 samples and two STLs. In the blocked example, both
 | `sample_linear_motion` | Check a moving part against the specified stationary parts and report the first overlap. |
 | `export_stl` | Recheck the job, orient the print copies and release the verified files together. |
 
-See [the contracts and limitations](docs/tools.md) and [testing guide](docs/testing.md). The optional [Codex skill](skills/blender-print/SKILL.md) explains the workflow. Validation is enforced by the server even when the skill is absent.
+See [the contracts and limitations](docs/tools.md) and [testing guide](docs/testing.md). The optional [Codex skill](skills/model-to-print/SKILL.md) explains the workflow. Validation is enforced by the server even when the skill is absent.
 
 ## Print orientation
 

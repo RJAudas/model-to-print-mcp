@@ -1,11 +1,13 @@
 ---
-name: blender-print
-description: Use Blender Print MCP to inspect Blender meshes, generate slides, test motion, orient functional parts and export verified STLs and editable Bambu Studio Arachne projects.
+name: model-to-print
+description: Use Model to Print MCP for printable Blender parts, motion checks, orientation, Bambu Studio project preparation and sliced wall verification.
 ---
 
-# Blender Print
+# Model to Print
 
-Use the five print tools in the connected Blender session. Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
+Start from the requested result and the available input. For a live Blender model, use the five MCP tools below. For an existing trusted 3MF and its matching Studio slice, use the offline wall verifier described at the end. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
+
+Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
 
 ## Establish the target
 
@@ -43,4 +45,4 @@ For critical locations, especially external turns, shallow turns and broad fille
 
 Use print XY in mm from the oriented object's minimum XY before plate arrangement. Trace the boundary in order with material on the indicated side. Place the end points about three nozzle diameters from the turn. Omit the height interval for the full part. Keep required marks on retries, adjusting them for geometry or orientation edits. If the server reports an interruption, identify the plate, part, layer and XY. Inspect that layer and revise the seam, section or pose. Confirm any automatic rear seam suits the design. An unverified critical bend blocks a print-ready claim.
 
-The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m blender_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Slice the final project and run `python -m blender_print_mcp.validation.walls checked.3mf slice-folder` with the matching Studio output. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified.
+The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m model_to_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Slice the final project and run `python -m model_to_print_mcp.validation.walls checked.3mf slice-folder` with the matching Studio output. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified.

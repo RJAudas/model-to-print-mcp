@@ -1,4 +1,6 @@
-# Tool contracts
+# Model to Print MCP tools
+
+All five tools currently use the Blender integration. See [the architecture](architecture.md) for the proposed CAD and independent print workflows. The [standalone checks](print-orientation.md) run as local Python commands.
 
 All distances are millimeters. Use a saved file, a metric scene with scale length 0.001, Object Mode and local, editable mesh objects. The protocol uses string IDs. Inspect again after changing the file, scene, view layer or Blender instance.
 
@@ -22,7 +24,7 @@ The generated carriage must be checked against its matching rail. For existing o
 
 ## Export
 
-`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
+`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `MODEL_TO_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
 
 The server compares six bed faces for each part. It prefers an end face on recognized extrusions with abrupt shoulders. Generated slides require this orientation. Each optional mapping uses exported IDs and world axes.
 

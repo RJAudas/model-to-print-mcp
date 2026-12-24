@@ -17,7 +17,7 @@ LIVE_TOOL = "execute_blender_code"
 def program(action, payload):
     data = json.dumps([action, payload], allow_nan=False).encode()
     encoded = base64.b64encode(data).decode("ascii")
-    folder = files("blender_print_mcp.blender")
+    folder = files(__package__ + ".blender")
     source = folder.joinpath("core.py").read_text(encoding="utf8")
     return source + "\nresult = run_request('" + encoded + "')\n"
 

@@ -4,7 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from blender_print_mcp.studio import editable, validate_slice
+from model_to_print_mcp.studio import editable, validate_slice
 
 
 def test_editable_keeps_model_but_not_slice(tmp_path):

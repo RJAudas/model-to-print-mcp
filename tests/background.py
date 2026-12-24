@@ -10,7 +10,7 @@ import bpy
 
 assert bpy.app.background and not bpy.data.filepath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from blender_print_mcp.blender import core
+from model_to_print_mcp.blender import core
 
 
 def run(action, **kwargs):
@@ -128,8 +128,8 @@ def slide(target, temp):
     expected = {i: p["fingerprint"] for i, p in clean["parts"].items()}
     run("stage", target=target, ids=[rail, cap], expected=expected, directory=str(out))
     assert run("inspect") == before
-    from blender_print_mcp.validation.orientation import orient
-    from blender_print_mcp.validation.stl import verify
+    from model_to_print_mcp.validation.orientation import orient
+    from model_to_print_mcp.validation.stl import verify
 
     for i in (rail, cap):
         assert verify(out / f"part-{i}.stl", clean["parts"][i])["triangles"] == 28

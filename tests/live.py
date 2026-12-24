@@ -14,11 +14,12 @@ from mcp.client.stdio import stdio_client
 async def exercise(path):
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "blender_print_mcp.server"],
-        env={k: v for k, v in os.environ.items() if k.startswith("BLENDER_")},
+        args=["-m", "model_to_print_mcp.server"],
+        env={k: v for k, v in os.environ.items() if k.startswith(("BLENDER_", "MODEL_TO_PRINT_"))},
     )
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
-        await client.initialize()
+        handshake = await client.initialize()
+        assert handshake.serverInfo.name == "model-to-print-mcp"
         tools = await client.list_tools()
         assert {t.name for t in tools.tools} == {
             "inspect_scene",
@@ -53,7 +54,7 @@ async def exercise(path):
         one = await call("export_stl", job_id=bracket["job_id"], folder="bracket-" + batch)
         assert one["files"][0]["dimensions_mm"] == [20, 12, 4]
         assert len(one["files"][0]["orientation"]["candidates"]) == 6
-        if os.getenv("BLENDER_PRINT_STUDIO"):
+        if os.getenv("MODEL_TO_PRINT_STUDIO"):
             assert one["studio_project"]["status"] == "sliced"
             assert one["studio_project"]["desktop_overrides"]
             assert one["studio_project"]["wall_bends"][0]["status"] == "no_bends_detected"
@@ -84,14 +85,14 @@ async def exercise(path):
             assert not travel["passed"] and travel["first_blocked_mm"] == 4
             refused = await client.call_tool("export_stl", {"job_id": job, "folder": name})
             assert (
-                refused.isError and not (Path(os.environ["BLENDER_PRINT_OUTPUT"]) / name).exists()
+                refused.isError and not (Path(os.environ["MODEL_TO_PRINT_OUTPUT"]) / name).exists()
             )
             print("Blocked at 4 mm. No slide files.")
         else:
             assert travel["passed"] and travel["peak_mm3"] <= 0.0001
             exports = await call("export_stl", job_id=job, folder=name)
             assert exports["slicer_defaults"]["wall_generator"] == "arachne"
-            if os.getenv("BLENDER_PRINT_STUDIO"):
+            if os.getenv("MODEL_TO_PRINT_STUDIO"):
                 assert exports["studio_project"]["reference_cross_check"]
                 assert [r["automatic_checks"] for r in exports["studio_project"]["wall_bends"]] == [
                     360,

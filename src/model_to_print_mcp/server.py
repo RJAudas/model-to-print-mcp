@@ -21,7 +21,7 @@ async def lifespan(server):
         yield Session(lab)
 
 
-mcp = FastMCP("blender-print-mcp", lifespan=lifespan)
+mcp = FastMCP("model-to-print-mcp", lifespan=lifespan)
 
 
 def session(ctx):

@@ -1,12 +1,12 @@
 [project]
-name = "blender-print-mcp"
+name = "model-to-print-mcp"
 version = "0.1.0"
-description = "Local Blender tools for inspecting printable parts, testing slides and verifying STL exports"
+description = "Local MCP tools for modeling, motion checks, print orientation and sliced wall verification"
 requires-python = ">=3.12"
 dependencies = ["mcp>=1.20,<2", "pydantic>=2.10,<3", "filelock>=3.16,<4"]
 
 [project.scripts]
-blender-print-mcp = "blender_print_mcp.server:main"
+model-to-print-mcp = "model_to_print_mcp.server:main"
 
 [build-system]
 requires = ["hatchling"]

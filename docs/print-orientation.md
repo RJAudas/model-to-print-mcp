@@ -65,7 +65,7 @@ Read `orientation.wall_continuity` on every file. Counts are bend and layer pair
 The verifier expects Bambu Studio relative extrusion, absolute XY, labeled objects, layer-by-layer printing, direct millimeter mesh components and a single nozzle diameter. Use unique names per plate. Ambiguous sections, missing layer data and unsupported wall motion can block the check. For a trusted editable project and its fresh matching CLI slice, check the paths independently with
 
 ```powershell
-uv run python -m blender_print_mcp.validation.walls checked.3mf $out
+uv run python -m model_to_print_mcp.validation.walls checked.3mf $out
 ```
 
 The optional `--bends marks.json` file uses the same format keyed by Studio object names. This standalone command checks paths only. Verify Arachne and the saved overrides separately. The original reference checker below remains a second independent test for the exact coupon.
@@ -75,7 +75,7 @@ The optional `--bends marks.json` file uses the same format keyed by Studio obje
 For an external workflow or STL-only export, apply Arachne and at least two walls in the slicer. Enable support and prime tower, then check whether either actually extrudes. Use a trusted, resolved Bambu Studio process JSON with no parents or includes to create a separate process file for the CLI.
 
 ```powershell
-uv run python -m blender_print_mcp.process process.json print-process.json
+uv run python -m model_to_print_mcp.process process.json print-process.json
 ```
 
 The helper preserves higher wall counts and leaves installed presets alone. Keep machine and filament settings local.
@@ -85,7 +85,7 @@ The helper preserves higher wall counts and leaves installed presets alone. Keep
 After the last import or CLI export, apply the process defaults to a separate, trusted, editable Bambu Studio project without embedded G-code. Add `--coupon` only for the reference plate below.
 
 ```powershell
-uv run python -m blender_print_mcp.process assembled.3mf checked.3mf
+uv run python -m model_to_print_mcp.process assembled.3mf checked.3mf
 ```
 
 Studio can load Classic from the installed preset even when the project JSON and CLI slice say Arachne. The helper records the requested keys in the process entry of `different_settings_to_system` as well as their values. It preserves unrelated preset keys, filament and printer groups and the models. It rejects conflicting local overrides. Reapply after another CLI export because Studio can regenerate that list.
@@ -97,7 +97,7 @@ Open the final copy as a project in desktop Bambu Studio. Check **Process → Gl
 The following settings were tested with Bambu Studio 02.09.02.65, 0.4 mm nozzle, PLA Basic and 0.20 mm layers. For this specific test, the carriage opens toward −Y, the rail head points toward +Y and the slots run along Z. Use the exported pose, translate the parts apart and disable automatic rotation. For an otherwise identical reference process run
 
 ```powershell
-uv run python -m blender_print_mcp.process process.json coupon.json --coupon
+uv run python -m model_to_print_mcp.process process.json coupon.json --coupon
 ```
 
 This example moves seams to the back, disables single-wall first and top layers, sets first-layer line width to 0.40 mm and uses 0.08 mm elephant-foot compensation. Those last two settings kept the first inner loop continuous in the test slice. They can affect bed contact and entry fit. Check for first-layer flare on the physical print. They are specific to this coupon and do not apply to normal process copies.

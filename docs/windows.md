@@ -53,15 +53,31 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 
 | Setting | Local value |
 | --- | --- |
-| `command` | `$printRepo/.venv/Scripts/blender-print-mcp.exe` |
+| `command` | `$printRepo/.venv/Scripts/model-to-print-mcp.exe` |
 | `BLENDER_LAB_EXE` | `$local/labenv/Scripts/blender-mcp.exe` |
 | `BLENDER_MCP_PORT` | The add-on port, here `49876`. The child uses 127.0.0.1. |
-| `BLENDER_PRINT_OUTPUT` | An absolute local folder for verified batches, such as `$local/exports`. |
-| `BLENDER_PRINT_STATE` | A private writable directory for the journal, locks and recovery copies. Use the same path for this bridge across sessions. |
-| `BLENDER_PRINT_STUDIO` | Absolute path to the trusted Studio executable used above. |
-| `BLENDER_PRINT_PROFILES` | The local directory containing resolved machine, process and filament JSON files. |
+| `MODEL_TO_PRINT_OUTPUT` | An absolute local folder for verified batches, such as `$local/exports`. |
+| `MODEL_TO_PRINT_STATE` | A private writable directory for the journal, locks and recovery copies. Use the same path for this bridge across sessions. |
+| `MODEL_TO_PRINT_STUDIO` | Absolute path to the trusted Studio executable used above. |
+| `MODEL_TO_PRINT_PROFILES` | The local directory containing resolved machine, process and filament JSON files. |
 
-Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/blender-print` to `$local/demo/.agents/skills/blender-print`. Open a new local Codex session there. Confirm the five tools listed in the [README](../README.md).
+Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/model-to-print` to `$local/demo/.agents/skills/model-to-print`. Open a new local Codex session there. Confirm the five tools listed in the [README](../README.md).
+
+## Updating an existing installation
+
+For an installation of the former Blender Print MCP, keep the same output and state folders, saved scenes, Studio profiles and Blender Lab installation. Stop the old client session before switching. If the checkout moved, use a fresh virtual environment at the new path. Run `uv sync --locked --python 3.12` there.
+
+| Item | Previous name | Current name |
+| --- | --- | --- |
+| Package and executable | `blender-print-mcp` | `model-to-print-mcp` |
+| Python imports and module commands | `blender_print_mcp` | `model_to_print_mcp` |
+| Codex MCP configuration and its environment section | `mcp_servers.blender_print` | `mcp_servers.model_to_print` |
+| Workflow skill | `blender-print` | `model-to-print` |
+| Print settings | `BLENDER_PRINT_*` | `MODEL_TO_PRINT_*` |
+
+Update the command and both configuration headings together using [the example](../examples/config.example.toml). Replace the old skill copy and open a fresh session. The five tool names and the Blender-specific `BLENDER_LAB_EXE` and `BLENDER_MCP_PORT` settings are unchanged.
+
+The server accepts the previous environment variable names for output, state, Studio and profiles. Conflicting values cause an error. If you used the previous default state folder, the server continues using it. If both default folders exist, select the active journal using `MODEL_TO_PRINT_STATE`. Keep failed motion checks attached to their original scene.
 
 ## 4. Run, stop and remove
 

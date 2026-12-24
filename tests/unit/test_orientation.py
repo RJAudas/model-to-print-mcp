@@ -4,9 +4,9 @@ import struct
 
 import pytest
 
-from blender_print_mcp.process import prepare
-from blender_print_mcp.validation import coupon
-from blender_print_mcp.validation.orientation import orient, section_review
+from model_to_print_mcp.process import prepare
+from model_to_print_mcp.validation import coupon
+from model_to_print_mcp.validation.orientation import orient, section_review
 
 
 def test_asymmetric_roots_and_inverted_section():

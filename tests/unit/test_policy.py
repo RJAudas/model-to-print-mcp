@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from blender_print_mcp.lab import program, unpack, validate_schema
-from blender_print_mcp.server import mcp
-from blender_print_mcp.validation.session import Session
-from blender_print_mcp.validation.stl import output_path, verify
+from model_to_print_mcp.lab import program, unpack, validate_schema
+from model_to_print_mcp.server import mcp
+from model_to_print_mcp.validation.session import Session
+from model_to_print_mcp.validation.stl import output_path, verify
 
 
 def run(coro):
@@ -24,6 +24,7 @@ def test_unsafe_names(tmp_path, name):
 
 
 def test_tool_inventory_and_packaging():
+    assert mcp.name == "model-to-print-mcp"
     tools = run(mcp.list_tools())
     assert {t.name for t in tools} == {
         "inspect_scene",
@@ -127,10 +128,12 @@ TRIANGLE = bytes(80) + struct.pack("<I12fH", 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
-    monkeypatch.delenv("BLENDER_PRINT_STUDIO", raising=False)
-    monkeypatch.delenv("BLENDER_PRINT_PROFILES", raising=False)
-    monkeypatch.setenv("BLENDER_PRINT_STATE", str(tmp_path / "state"))
-    monkeypatch.setenv("BLENDER_PRINT_OUTPUT", str(tmp_path / "out"))
+    for name in ("STATE", "OUTPUT", "STUDIO", "PROFILES"):
+        monkeypatch.delenv("BLENDER_PRINT_" + name, raising=False)
+    monkeypatch.delenv("MODEL_TO_PRINT_STUDIO", raising=False)
+    monkeypatch.delenv("MODEL_TO_PRINT_PROFILES", raising=False)
+    monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("MODEL_TO_PRINT_OUTPUT", str(tmp_path / "out"))
     s = Session(StandIn())
     run(s.inspect())
     return s
@@ -167,6 +170,40 @@ def test_block_reconnect_and_recover(service, tmp_path):
         run(s.export(key, "valid"))
 
 
+def test_rename_preserves_motion_requirements(service, tmp_path, monkeypatch):
+    monkeypatch.delenv("MODEL_TO_PRINT_STATE")
+    monkeypatch.setenv("BLENDER_PRINT_STATE", str(tmp_path / "state"))
+    old = Session(service.lab)
+    run(old.inspect())
+    assert not sample(old, job(old))["passed"]
+    monkeypatch.delenv("BLENDER_PRINT_STATE")
+    monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "state"))
+    new = Session(service.lab)
+    run(new.inspect())
+    with pytest.raises(ValueError, match="motion check"):
+        run(new.export(job(new), "forbidden"))
+    assert not (tmp_path / "out/forbidden").exists()
+
+
+def test_default_journal_survives_rename(service, tmp_path, monkeypatch):
+    monkeypatch.delenv("MODEL_TO_PRINT_STATE")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    previous = tmp_path / ".blender-print-mcp"
+    previous.mkdir()
+    assert Session(service.lab).state == previous
+    (tmp_path / ".model-to-print-mcp").mkdir()
+    with pytest.raises(ValueError, match="Two state folders"):
+        Session(service.lab)
+    monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(previous))
+    assert Session(service.lab).state == previous
+
+
+def test_conflicting_profiles_fail_closed(service, monkeypatch):
+    monkeypatch.setenv("BLENDER_PRINT_OUTPUT", "different")
+    with pytest.raises(ValueError, match="Conflicting"):
+        run(service.export(job(service), "ambiguous"))
+
+
 def test_second_file_failure_rolls_back(service, tmp_path):
     service.lab.truncate = True
     with pytest.raises(ValueError):
@@ -188,7 +225,7 @@ def test_orientation_never_bypasses_staging(service, tmp_path):
     assert all(f["orientation"]["mode"] == "bed_comparison" for f in result["files"])
 
 
-@pytest.mark.parametrize("setting", ["BLENDER_PRINT_STUDIO", "BLENDER_PRINT_PROFILES"])
+@pytest.mark.parametrize("setting", ["MODEL_TO_PRINT_STUDIO", "MODEL_TO_PRINT_PROFILES"])
 def test_partial_configuration_cannot_fall_back_to_stl(service, tmp_path, monkeypatch, setting):
     monkeypatch.setenv(setting, str(tmp_path))
     with pytest.raises(ValueError, match="Configure both"):
@@ -211,7 +248,7 @@ def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
         (batch / "partial.3mf").write_bytes(b"bad")
         raise ValueError("Slice failed")
 
-    monkeypatch.setattr("blender_print_mcp.studio.make_project", failed)
+    monkeypatch.setattr("model_to_print_mcp.studio.make_project", failed)
     with pytest.raises(ValueError, match="Slice failed"):
         run(service.export(job(service), "failed"))
     assert not list((tmp_path / "out").iterdir())
@@ -227,7 +264,7 @@ def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
         service.lab.parts[changed]["fingerprint"] = "edited"
         return {"status": "sliced"}
 
-    monkeypatch.setattr("blender_print_mcp.studio.make_project", sliced)
+    monkeypatch.setattr("model_to_print_mcp.studio.make_project", sliced)
     with pytest.raises(ValueError, match="changed while slicing"):
         run(service.export(key, "stale"))
     assert not list((tmp_path / "out").iterdir())

@@ -9,7 +9,7 @@ uv run --locked pytest -q
 blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python tests/background.py
 ```
 
-The unit suite checks the public inventory, response validation, work limits, error recovery, motion requirements, output paths, file verification and a second-file failure. The Blender suite adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
+The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The Blender suite adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
 
 ## Live check
 
@@ -18,10 +18,10 @@ Prepare the [two demo files](../examples/README.md) and open one in a dedicated 
 ```powershell
 $env:BLENDER_LAB_EXE = "$local/labenv/Scripts/blender-mcp.exe"
 $env:BLENDER_MCP_PORT = "49876"
-$env:BLENDER_PRINT_OUTPUT = "$local/exports"
-$env:BLENDER_PRINT_STATE = "$local/private-state"
-$env:BLENDER_PRINT_STUDIO = $studio
-$env:BLENDER_PRINT_PROFILES = "$local/studio-profiles"
+$env:MODEL_TO_PRINT_OUTPUT = "$local/exports"
+$env:MODEL_TO_PRINT_STATE = "$local/private-state"
+$env:MODEL_TO_PRINT_STUDIO = $studio
+$env:MODEL_TO_PRINT_PROFILES = "$local/studio-profiles"
 uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
 ```
 

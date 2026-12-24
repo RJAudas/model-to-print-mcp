@@ -11,6 +11,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from .process import SETTINGS, _settings, prepare, prepare_project
+from .settings import setting
 from .validation.coupon import check
 from .validation.walls import InterruptedWall, verify_walls
 
@@ -123,8 +124,8 @@ def validate_slice(folder, records):
 
 def make_project(batch, folder, records, parts, wall_bends=None):
     """Only the operator's trusted configuration can select the executable or presets."""
-    path = os.getenv("BLENDER_PRINT_STUDIO")
-    profiles = os.getenv("BLENDER_PRINT_PROFILES")
+    path = setting("STUDIO")
+    profiles = setting("PROFILES")
     if not path and not profiles:
         if wall_bends:
             raise ValueError("Configure Studio to verify required bends.")

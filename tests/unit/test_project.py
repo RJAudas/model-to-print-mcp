@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from blender_print_mcp.process import COUPON, PRINT_DEFAULTS, SETTINGS, prepare_project
+from model_to_print_mcp.process import COUPON, PRINT_DEFAULTS, SETTINGS, prepare_project
 
 
 def make_project(path, *, overrides="", metadata="", gcode=False):
