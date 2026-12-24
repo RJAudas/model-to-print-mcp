@@ -1,0 +1,41 @@
+# Model to Print roadmap
+
+Keep one client-facing MCP server and share the print checks across modeling integrations. The [architecture decision](architecture.md) explains which responsibilities stay with each integration. The items below are local issue drafts. Create issues after publication and keep private paths, profiles and test files out of them.
+
+## Now · Exercise Blender 5.3.1 in fresh sessions
+
+Keep the isolated 5.2.6 LTS environment as the regression baseline. Use the official 5.3.1 install and the five existing MCP tools for interactive acceptance. Run one chat at a time against a disposable saved scene. Confirm the Blender version, active file, scene, units and Object Mode before making edits. Record desktop observations separately from automated results.
+
+| Test | What to observe | Acceptance criteria |
+| --- | --- | --- |
+| Existing mesh and thin control | Compare two 16 × 12 × 4 mm L brackets, with 3 mm and 0.72 mm legs, at 0.20 mm layers on the reference P3C setup. | The thick bracket passes 20 layer checks. On opening the editable project, Studio shows Arachne. Inspect two continuous walls at the root in Preview. The thin control fails continuity and releases no batch. |
+| Generated moving assembly | Create a 36 mm rail and a 10 mm carriage with a 0.25 mm horizontal gap per side. Check travel along +X over 16 mm at 1 mm steps. | All 17 positions clear. Both exported parts stand on end while the Blender assembly stays in place. Verify 360 rail and 100 carriage bend checks on the reference setup. |
+| Obstruction and recovery | Sweep a 10 mm wide lid from X = 10.5–20.5 mm along +X over 16 mm in 1 mm steps. Include a fixed base and a 1 mm stop centered at X = 24.5 mm. Move only the stop to X = 54.5 mm by hand. | The first positive overlap at 4 mm blocks export despite clear endpoints. Fresh checks with the same obstacles and travel pass after the edit. The stop stays out of the output. |
+
+For each run, record the versions and setup, observed behavior, any failed step, and the smallest reproducible case. Fix regressions and add tests before expanding the tool set. A physical fit or load test needs separate evidence.
+
+## 1 · Verify an existing slice without Blender
+
+**First implementation priority.** Expose the existing wall checker through a read-only MCP tool. Start Blender Lab only when a client requests a Blender operation. Keep the current five tools and their motion requirements intact.
+
+- Accept a trusted project and its matching slice through a bounded local input directory. Preserve per-part and per-plate evidence, explicit bend marks and the distinction between untested and verified regions.
+- Demonstrate startup, tool discovery and a successful verification with Blender closed and Lab absent. No slicer process should be needed for existing output.
+- Reject stale or mismatched inputs, missing plates or layers, and interrupted walls. A missing integration must explain what is unavailable without disabling unrelated tools.
+
+## 2 · Prepare a print from an existing mesh
+
+Accept a local STL with explicit units, load directions and any required bend marks. Reuse solid validation, pose analysis, Arachne project preparation, slicing and continuity checks. Keep original files immutable and release a new batch only after required checks pass.
+
+- Demonstrate a successful mesh-to-project run with Blender closed. Reopen the result in Bambu Studio and check dimensions, bed face, process overrides and wall paths.
+- Exercise incorrect units, an invalid solid, a missing wall and a slicing failure. No partial batch may be released.
+- An imported mesh cannot prove assembly clearance. Preserve existing job obligations and never present a file-only check as a pass for a failed assembly.
+
+## 3 · Prove CAD reuse with one bracket
+
+Select one CAD integration for a small experiment. Create a bracket with a dimensioned hole in both a native constrained sketch and a direct mesh workflow. Update the hole diameter, preserve the native design and export print copies with recorded units, source revision and tessellation tolerance.
+
+Verify the CAD constraints survive the edit, compare hole dimensions within the declared tolerance, and pass both copies through the same orientation, slicing and wall checks. Record which operations required distinct implementations before adding more CAD tools.
+
+## 4 · Review deployment boundaries
+
+Use the CAD experiment to decide whether any integration needs a separate installation, permission boundary, remote host or release cycle. Keep one public MCP entry point unless a specific operational need warrants another. Maintain one implementation of shared print checks either way.

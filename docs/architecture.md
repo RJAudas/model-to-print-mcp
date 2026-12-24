@@ -56,4 +56,4 @@ A change to a part or obstacle invalidates affected design checks. A pose change
 3. **Prove reuse with one CAD operation.** Build the same bracket with a dimensioned hole in each workflow. Change the hole diameter and verify the CAD constraints survive. Compare nominal dimensions within the declared mesh tolerance and run both print copies through the same slicer and wall checks.
 4. **Decide whether to split deployment.** A separate public server becomes useful if a team needs independent installation, credentials, access control, remote execution or a separate release cycle. A second modeling engine by itself only calls for another adapter. Keep one implementation of each shared check even if multiple servers eventually use it.
 
-Keep this sequence in the local roadmap until publication. The [test guide](testing.md) describes the checks available now.
+The [roadmap](roadmap.md) defines acceptance criteria for each step. The [test guide](testing.md) describes the checks available now.

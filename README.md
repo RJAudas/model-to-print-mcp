@@ -4,7 +4,7 @@ Model to Print MCP connects 3D modeling, mechanical checks and print preparation
 
 The five current tools work with a live Blender scene. They check solids, build a dovetail slide, test linear travel and export oriented print copies. With [Studio configured](docs/windows.md), an export also produces an editable **Arachne 3MF** and checks the sliced walls at critical bends.
 
-The [architecture and roadmap](docs/architecture.md) describe how a future CAD integration can keep its native constraints while sharing print checks with mesh designs. Independent slicing through MCP and native CAD editing are planned. [Offline project and toolpath checks](docs/print-orientation.md) are available from the command line today.
+The [architecture](docs/architecture.md) describes how native CAD constraints and shared print checks fit together. The [roadmap](docs/roadmap.md) starts with interactive testing on Blender 5.3.1, then independent print checks through MCP. [Offline project and toolpath checks](docs/print-orientation.md) are available from the command line today.
 
 ## Example request
 
