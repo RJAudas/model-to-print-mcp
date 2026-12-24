@@ -31,7 +31,19 @@ STL has no wall settings. Apply Arachne and at least two walls in the slicer. En
 uv run python -m blender_print_mcp.process process.json print-process.json
 ```
 
-The helper preserves higher wall counts and leaves installed presets alone. Keep machine and filament settings local. If using the GUI, open the editable 3MF as a project and check all overrides after reopening. Importing just geometry can bring back Classic.
+The helper preserves higher wall counts and leaves installed presets alone. Keep machine and filament settings local.
+
+### Preserve overrides on desktop reopen
+
+After the last import or CLI export, apply the process defaults to a separate, trusted, editable Bambu Studio project without embedded G-code. Add `--coupon` only for the reference plate below.
+
+```powershell
+uv run python -m blender_print_mcp.process assembled.3mf checked.3mf
+```
+
+Studio can load Classic from the installed preset even when the project JSON and CLI slice say Arachne. The helper records the requested keys in the process entry of `different_settings_to_system` as well as their values. It preserves unrelated preset keys, filament and printer groups and the models. It rejects conflicting local overrides. Reapply after another CLI export because Studio can regenerate that list.
+
+Open the final copy as a project in desktop Bambu Studio. Check **Process → Global → Quality → Wall generator** before slicing. Expect **Arachne** without manually switching it. Verify seams, support and plate settings as well. Record GUI and CLI results separately.
 
 ## Check the full-size example
 
