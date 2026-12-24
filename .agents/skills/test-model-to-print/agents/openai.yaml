@@ -1,0 +1,4 @@
+interface:
+  display_name: "Model to Print session UAT"
+  short_description: "Test the MCP server through fresh Codex sessions"
+  default_prompt: "Use $test-model-to-print to run automated UAT in fresh Codex sessions against my dedicated test project."

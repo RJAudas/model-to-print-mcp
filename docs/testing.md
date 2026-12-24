@@ -1,5 +1,9 @@
 # Verification and contributions
 
+For manual testing, give the maker [a prompt and expected result](manual-testing.md) and wait for their observations. For automated acceptance use the [fresh-session workflow](#automated-session-uat). The scripted checks below supply engineering evidence.
+
+## Engineering checks
+
 Use synthetic data and keep test outputs out of source control. The default tests run without a desktop, printer, accounts or user skills. From a locked checkout run the following commands.
 
 ```powershell
@@ -11,7 +15,7 @@ blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit
 
 The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The Blender suite adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
 
-## Live check
+## Direct MCP integration check
 
 Prepare the [two demo files](../examples/README.md) and open one in a dedicated Blender window. Start the bridge. The following test adds a collection to the open disposable scene and writes a bracket STL. A clear scene also produces the pair. The blocked scene must produce no slide files. Run once per scene, changing the final filename to match the open file.
 
@@ -26,6 +30,14 @@ uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
 ```
 
 For a release, repeat in a clean clone through Codex with and without the optional skill. Verify the five tool names. Check a stale part after a manual edit and a failed motion test after reconnecting. An omitted stop, shorter sweep or mesh-only retry cannot release the failed job. Stop the bridge and confirm a bounded error. Reconnect, reinspect, repeat the full checks and verify recovery.
+
+## Automated session UAT
+
+After a user-facing change, run the affected [session cases](../.agents/skills/test-model-to-print/references/cases.md) through the [development skill](../.agents/skills/test-model-to-print/SKILL.md). A release requires the whole suite with and without the optional maker skill. Use the dedicated 5.3.1 instance for this pass and preserve the separate LTS baseline. Give the evaluator the test project, version and permission to open and drive new sessions. Keep the evaluator outside the client project. A typical development request follows.
+
+> Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
+
+Build the [Print Bench fixture](../examples/README.md#print-bench-for-session-uat) separately from SlideDemo. Keep the setup and scoring notes in the evaluator session. A run that only creates chats or calls the server directly leaves session UAT pending. Report which cases ran and retain failed examples. Verify desktop-only claims separately.
 
 ## Slicer check
 

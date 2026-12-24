@@ -8,6 +8,10 @@ The [architecture](docs/architecture.md) describes how native CAD constraints an
 
 ## Example request
 
+> Can you make a small dovetail slide I can print and check that it slides?
+
+Try the [manual prompts and expected results](docs/manual-testing.md) in a new session you control. For an exact regression, the demo also accepts a fully specified request.
+
 > In the open SlideDemo scene, create a 36 mm rail and a 10 mm carriage. Check both meshes and move the carriage 16 mm along +X in 1 mm steps against the rail. Export the two parts to a new folder named clean-run if every required check passes.
 
 The clear example produces 17 samples and two STLs. In the blocked example, both endpoints clear but a 1 mm cube first overlaps the carriage at 4 mm. That job must produce **no STL files**.

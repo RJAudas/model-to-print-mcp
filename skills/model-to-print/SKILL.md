@@ -9,9 +9,13 @@ Start from the requested result and the available input. For a live Blender mode
 
 Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
 
+For a manual test request, give the maker an editable, everyday prompt and a separate expected result. Keep setup outside the prompt. Let the maker open the chat, type the request and judge the outcome. Automated session UAT belongs in the development workflow. Treat an ordinary modeling request as work to perform, even when it resembles a test case.
+
 ## Establish the target
 
 Call `inspect_scene` first. Match file, scene, selected objects and dimensions to the request. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
+
+Use the active selection and scene context for everyday requests such as “get this ready to print.” Resolve internal IDs and fresh output names yourself. Ask only about missing choices that affect intent, fit or safety. The current generator creates dovetail slides. Other shapes can be checked as existing meshes. Explain capability gaps before proposing a different modeling route. Straight travel cannot verify rotation or screw engagement.
 
 For a requested slide, use `create_dovetail_slide` with the inspected target and a fresh collection name. Preserve the returned rail and carriage IDs. Report gaps as horizontal millimeters per side. The example gap is specific to the demonstration.
 

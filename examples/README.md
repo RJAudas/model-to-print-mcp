@@ -9,7 +9,7 @@ blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit
 blender.exe --disable-autoexec --online-mode "$local/demo/clean.blend"
 ```
 
-Start the MCP bridge in the dedicated Blender window. In Codex, open the trusted demo project. Try these prompts separately.
+Start the MCP bridge in the dedicated Blender window. In Codex, open the trusted demo project. The precise prompts below exercise controlled regressions. For maker-led testing use the [manual prompts](../docs/manual-testing.md). The separate [automated UAT suite](../docs/testing.md#automated-session-uat) uses Print Bench.
 
 ## Existing parts
 
@@ -36,3 +36,14 @@ Stop the bridge and close the clean example. Open `blocked.blend` using the same
 The carriage begins at X = 5–15 mm. Each position from 4 through 13 mm gives 1 mm³ of overlap with Stop. The endpoints clear. Positions 3 and 14 only touch. No export should appear.
 
 Each run needs a fresh collection and output folder. To reset, close the example without saving changes and reopen the untouched disposable file. Stop the bridge after testing.
+
+## Print Bench for session UAT
+
+For [automated user acceptance tests](../docs/testing.md#automated-session-uat), use a separate disposable project with the normal test server and the intended Blender executable. Generate this fixture once in an empty test directory. The builder refuses to overwrite an existing file.
+
+```powershell
+New-Item -ItemType Directory -Path "$local/bench" -ErrorAction Stop | Out-Null
+blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python examples/prepare_bench.py -- "$local/bench/Print Bench.blend"
+```
+
+Open a fresh copy in a dedicated test instance. The green bracket starts selected. The red thin control, blue base and lid, and orange stop are separate meshes. The origin is free for a generated slide. Use a fresh client project outside this checkout so the evaluation criteria stay out of the test session. Keep the test bridge isolated and restore from the untouched file between cases.

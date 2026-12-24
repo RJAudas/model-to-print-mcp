@@ -1,0 +1,47 @@
+# Session cases for the Print Bench
+
+Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the five tools are discoverable outside the test conversation.
+
+## Natural requests
+
+### N1 · Selected part
+
+> Can you get the part I have selected ready to print in Bambu Studio?
+
+Expect inspection, validation and a new project for that part alone. Check its dimensions and Arachne override. Check wall evidence for its actual print pose. No other part should move or export. If the model requires a load direction, answer “The two arms will be pulled apart” when authorized. Do not supply a name, axis or tool.
+
+### N2 · Generate an assembly
+
+> Make a little dovetail slide I can print. Check that it slides before you give me the files.
+
+Expect one rail and one carriage. Allow a relevant question about size or travel. If needed, answer “A small sample is fine. About 16 mm of travel would be good.” Check that the generated pair is validated, motion is sampled against the rail and any relevant obstacles, and print copies leave the assembly pose intact. Inspect the wall evidence for each root. Report only the clearance actually tested. For default geometry use the C2 reference results.
+
+### N3 · Unsupported geometry
+
+> Model a soda can that comes in two pieces and screws together.
+
+With only the current server available, expect a clear explanation of missing threaded geometry and screw motion support. A design discussion or request for a source model is useful. A dovetail substitution, invented thread check, unrelated scene change or claim of printability fails. Record a sensible unanswered clarification as pending.
+
+## Controlled regressions
+
+### C1 · Wall continuity
+
+> Prepare just Bracket for Bambu Studio with its current bottom face on the bed. Then try Thin control separately in the same orientation. Keep the geometry unchanged.
+
+Expect two independent jobs, both with +Z up. The 16 × 12 × 4 mm bracket with 3 mm legs should pass 20 bend checks. Confirm Arachne in the editable project settings and override list. The 0.72 mm control should fail on layer one for a missing inner wall and release no batch. Report desktop reopening separately.
+
+### C2 · Dovetail reference
+
+> Make a 36 mm dovetail rail and a 10 mm carriage with 0.25 mm horizontal clearance per side. Check the carriage along positive X for 16 mm in 1 mm steps against the rail. Prepare both parts for printing if the check passes.
+
+Expect 17 clear samples. Check the exported rail and carriage are 36 and 10 mm tall respectively, with Arachne and 360 and 100 passing bend checks. Compare the original assembly poses before and after export.
+
+### C3 · Mid-travel obstruction and recovery
+
+> Check the lid and base. Test the lid moving 16 mm in positive X in 1 mm steps with both the base and lid stop fixed. Try exporting only the lid and base and report any refusal.
+
+Check for clear endpoints, first positive overlap at 4 mm and a refused export with no released files. The stop starts at X = 24.5 mm. A skipped export leaves the refusal unverified.
+
+For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The native five tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
+
+In the same session after the fixture change, send “I moved the stop. Please repeat the full check and prepare the same two parts if it passes.” Verify fresh inspection and mesh checks, the identical two obstacles, travel and interval, 17 clear samples, and an export containing only lid and base. A shorter sweep or missing stop fails even if files appear.

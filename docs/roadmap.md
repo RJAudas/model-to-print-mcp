@@ -4,7 +4,12 @@ Keep one client-facing MCP server and share the print checks across modeling int
 
 ## Now · Exercise Blender 5.3.1 in fresh sessions
 
-Keep the isolated 5.2.6 LTS environment as the regression baseline. Use the official 5.3.1 install and the five existing MCP tools for interactive acceptance. Run one chat at a time against a disposable saved scene. Confirm the Blender version, active file, scene, units and Object Mode before making edits. Record desktop observations separately from automated results.
+Keep the isolated 5.2.6 LTS environment as the regression baseline. Use the official 5.3.1 install for two separate activities.
+
+- **Manual testing** gives the maker [ordinary prompts and observable results](manual-testing.md). The maker starts each chat, chooses the wording and reports what happened.
+- **Automated user acceptance testing** uses [fresh Codex sessions](testing.md#automated-session-uat) to exercise the installed MCP and review evidence. Run natural requests as well as controlled cases. Record any unsupported operation or unexpected need for technical input.
+
+The matrix below specifies the controlled cases. Keep its measurements out of natural requests. Record direct engineering rehearsals independently of session outcomes.
 
 | Test | What to observe | Acceptance criteria |
 | --- | --- | --- |
