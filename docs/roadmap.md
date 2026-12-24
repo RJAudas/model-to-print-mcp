@@ -22,7 +22,13 @@ Keep one client-facing MCP server and share the print checks across modeling int
 
 - [ ] **6. Reuse the two-plate handoff.** The session built plate transforms, material maps, thumbnails and wall marks in project scripts. Support a named plate per color, preserve part overrides and verify the final editable file through the standard checker. Compare wall paths with an independent single-plate reference in regression tests. Routine exports should need no report edits or custom publication script.
 
-- [ ] **7. Reduce repeated slicing.** Nine candidates were tried. With six wall loops globally, only 4 of 300 marked slider checks passed. Keeping six on the rail and three on the slider passed all 300 with Arachne, 0.24 mm layers, 0.40 mm first-layer line width and 5 mm brims. Use these as regression data only. Compare a bounded set of changes on the affected part, retain the reasons for rejected choices and recheck every plate on the final project. Explain the tradeoff when choosing upright walls over Auto Rotate's larger bed contact.
+- [ ] **7. Evaluate bridges before increasing wall count.** Inspect the unsupported span, support at both ends, surrounding layers and likely effect on fit, surface quality or load-bearing features for the chosen material and profile. Keep the current count when the bridge is acceptable. Flag uncertainty for review. A bridge label alone is insufficient reason to add walls.
+
+  If extra walls are justified, add **one loop at a time to the affected part only**. Reslice after each increment. Check the original concern, two continuous walls through every required bend, added material and print time. Stop at the first acceptable result. If the change introduces a defect or stops helping, revisit the approach. Six walls across an entire part should be rare and require a documented reason. Keep other parts and global defaults unchanged. Recheck every plate before release.
+
+  **Dovetail regression.** Three rail walls passed all 800 marked checks despite an internal bridge on layer 196. The jump to six skipped four and five. Of nine candidates, the one with six walls globally passed only 4 of 300 marked slider checks. Six on the rail and three on the slider passed all 300 with Arachne, 0.24 mm layers, 0.40 mm first-layer line width and 5 mm brims. Keep these settings specific to this trial. Document the tradeoff between the upright pose and Auto Rotate's larger bed contact.
+
+  **Acceptance test.** Test both an acceptable bridge that leaves three walls unchanged and a problematic bridge that resolves at four. In the latter case, stop at four and leave the slider at three.
 
 - [ ] **8. Reuse fit checks and the design review.** The session created 13 project scripts across modeling, review and slicing and installed temporary dependencies. Package repeated work behind supported operations. Preserve the dimensioned cross-section, scrub-through motion, insertion and removal checks, and separate sideways and lift probes. Show nominal clearance, measured play and untested physical behavior separately. Let the maker approve or request a revision without supplying paths or repeating setup.
 
@@ -96,3 +102,9 @@ Verify the CAD constraints survive the edit, compare hole dimensions within the 
 ## 4 · Review deployment boundaries
 
 Use the CAD experiment to decide whether any integration needs a separate installation, permission boundary, remote host or release cycle. Keep one public MCP entry point unless a specific operational need warrants another. Maintain one implementation of shared print checks either way.
+
+## Advanced TODO · Apply local print settings with modifier objects
+
+- [ ] Support custom modifier volumes in editable Bambu Studio projects so a small region can use different print settings. Start with wall count. Keep this separate from the per-part bridge review in item 7.
+
+  **Acceptance test.** Place a modifier over one loaded section of a three-wall part and request six walls there. Reopen the project and confirm the modifier remains editable and aligned. Inspect sliced paths inside the volume, across its boundaries and outside it. Verify the intended reinforcement and wall continuity without changing the rest of the part, neighboring parts or global settings. The modifier must add no printable geometry.
