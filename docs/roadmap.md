@@ -33,6 +33,18 @@ For modeling requests in Model to Print, assume the maker wants a printable desi
 
 In a fresh session, verify that the model is designed for printing and presented for review with zero slicer runs. Request a change and verify it returns to review. Approve slicing and verify that only the revised model is sliced and nothing goes to a printer. Update the maker skill and check whether the server needs a separate approval step to enforce this behavior.
 
+## TODO · Give each Codex session its own Blender instance
+
+Let multiple Codex sessions work on separate models concurrently without asking the maker to assign ports, edit connection settings or keep a particular window in focus.
+
+- Discover available Blender instances by version, process, open file and scene. Match the requested project or launch a dedicated instance when needed. Allocate local bridge ports automatically without changing shared Blender preferences. Ask the maker to choose a project only when the target is ambiguous.
+- Reserve the instance and writable project file for one session at a time, even when two sessions start simultaneously. Prevent a second session from overwriting the same file through another instance. Keep jobs, recovery copies, approvals and exports separate.
+- Recheck the binding before changes. If Blender exits, switches files or another process takes its port, pause the affected session and verify the target again. Never redirect a write to another window. Release reservations on exit and recover stale ones after a crash without interrupting active work.
+
+**Concurrent acceptance test**
+
+Start two fresh Codex sessions at the same time with different disposable projects that use identical object names. Request different edits, switch window focus and verify each model and export contains only its own changes. Confirm neither session needs a port number. Try to claim the same file from both sessions, then restart one Blender instance and reuse its port. Verify conflicting or stale writes are blocked while the other session continues uninterrupted.
+
 ## 1 · Verify an existing slice without Blender
 
 **First implementation priority.** Expose the existing wall checker through a read-only MCP tool. Start Blender Lab only when a client requests a Blender operation. Keep the current five tools and their motion requirements intact.
