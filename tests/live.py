@@ -69,9 +69,11 @@ async def exercise(path):
         else:
             assert travel["passed"] and travel["peak_mm3"] <= 0.0001
             exports = await call("export_stl", job_id=job, folder=name)
+            assert exports["slicer_defaults"]["wall_generator"] == "arachne"
             for record, expected in zip(
-                exports["files"], ([36, 16, 6], [10, 14, 6.5]), strict=True
+                exports["files"], ([16, 6, 36], [14, 6.5, 10]), strict=True
             ):
+                assert record["orientation"]["build_axis"] == "X"
                 assert all(
                     abs(x - y) <= 0.001
                     for x, y in zip(record["dimensions_mm"], expected, strict=True)

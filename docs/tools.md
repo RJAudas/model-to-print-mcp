@@ -22,9 +22,11 @@ The generated carriage must be checked against its matching rail. For existing o
 
 ## Export
 
-`export_stl(job_id, folder)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts and dimensions.
+`export_stl(job_id, folder, profile_axes=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `BLENDER_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation and recommended slicer defaults.
 
-The server rechecks the participants against their evaluated geometry and transform fingerprints. A failed, stale or incomplete required report blocks every output. After staging isolated triangulated solids, the server reads binary STL sizes, triangle counts and bounds independently. It releases the whole batch in a new folder only if every file agrees within 0.001 mm.
+Generated dovetails print on end automatically. For other straight extrusions whose load acts across the profile, optionally map exported IDs to the world extrusion axis, for example `{"203":"X","208":"Y"}`. X, Y and Z map to print coordinates YZX, ZXY and XYZ respectively. The low end lands at Z = 0. Other existing parts keep their original coordinates. Evaluate the load before opting in. A conflicting axis for a generated slide, unknown ID or unsupported requested section blocks the batch. See [print orientation](print-orientation.md) for the measured fields, limits and offline slice check.
+
+The server rechecks evaluated geometry, transforms and slide tags. A failed, stale or incomplete required report blocks every output. It verifies the staged assembly-space solids, then rotates the specified copies including normals and verifies the new binary lengths, triangle counts and bounds. It releases the whole batch in a new folder only if every file agrees within 0.001 mm.
 
 ## Recovering a job
 

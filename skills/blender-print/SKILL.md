@@ -23,4 +23,10 @@ For a requested slide, use `create_dovetail_slide` with the inspected target and
 
 On a failed or incomplete test, name the affected parts, show the measurement and explain what to recheck. After edits, inspect again and repeat all required checks with the original obstacles and travel. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
 
-When export is requested and the checks pass, call `export_stl` with the current job and a new folder name. Return the measured file dimensions and relative paths. Respect refusals. Never omit obstacles, shorten the requested test, or switch to direct Python to obtain an export.
+When export is requested and the checks pass, call `export_stl` with the current job and a new folder name. Generated dovetails automatically stand on their ends. For other straight extrusions loaded across the section, pass `profile_axes` only when the extrusion axis is known, for example `{"203":"X"}`. Leave other parts as modeled. Return the measured print dimensions and paths separately from the assembly dimensions. Respect refusals. Never omit obstacles, shorten the requested test, or switch to direct Python to obtain an export.
+
+## Review the print pose
+
+For a loaded jaw, hook or flange, trace the force into the base. Compare each narrow root separately, including the layer where a broad section splits. Flipping a channel onto its back can remove supports while leaving both roots dependent on small interlayer contacts. Prefer a pose that carries walls around those bends in the same layer when the load acts across the profile. Check bed stability, build height, mating surfaces and access to remove supports. Preserve the assembly pose for motion testing.
+
+Use Arachne by default. STL carries no process settings. Apply the returned defaults to a project copy and verify them after reopening, including local overrides. Inspect the actual extrusion paths on both sides, including the first and last layers. Look for two wall paths continuing from the base around each bend. Flag a seam, split loop, gap fill or single path at the root even when the wall count says two. Move the seam away from the loaded corner and reslice before considering geometry changes. Report unresolved risks. Separate geometry, toolpath and physical evidence.

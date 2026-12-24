@@ -280,13 +280,20 @@ class Session:
             job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
         return dict(result, job_id=job_id)
 
-    async def export(self, job_id, folder):
+    async def export(self, job_id, folder, profile_axes=None):
         import tempfile
 
-        from .stl import output_path, verify
+        from ..process import PRINT_DEFAULTS
+        from .orientation import AXES, orient
+        from .stl import output_path
 
         job = self.job(job_id)
         parts = job["parts"]
+        profile_axes = profile_axes or {}
+        require(
+            profile_axes.keys() <= parts.keys() and all(v in AXES for v in profile_axes.values()),
+            "Specify a world profile axis only for parts in the current export.",
+        )
         checks = fingerprints(parts)
         requirements = self.required(job)
         if job.get("motion_requested") or requirements or any(p["slide"] for p in parts.values()):
@@ -318,7 +325,7 @@ class Session:
             for rec in data["files"]:
                 key = rec["id"]
                 filename = f"part-{key}.stl"
-                metrics = verify(batch / filename, parts[key])
+                metrics = orient(batch / filename, parts[key], profile_axes.get(key))
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
             batch.rename(output_path(root, folder))
-        return {"job_id": job_id, "files": verified}
+        return {"job_id": job_id, "files": verified, "slicer_defaults": PRINT_DEFAULTS.copy()}

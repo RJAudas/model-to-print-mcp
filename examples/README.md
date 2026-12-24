@@ -25,7 +25,7 @@ The first blocked sample is 4 mm. In Blender move Lid stop out of the path, then
 
 > In SlideDemo create a 36 mm rail and a 10 mm carriage with a horizontal gap of 0.25 mm per side. Check them. Move the carriage 16 mm along +X in 1 mm steps against the rail. Export both parts to clean-slide if valid.
 
-Expect 17 clear samples. The rail is 36 × 16 × 6 mm and the carriage is 10 × 14 × 6.5 mm. The open ends allow removal. Import the two STL files as individual objects in the slicer at 100% scale.
+Expect 17 clear samples. The rail is 36 × 16 × 6 mm and the carriage is 10 × 14 × 6.5 mm in Blender. The open ends allow removal. The exported print copies stand on end at 16 × 6 × 36 mm and 14 × 6.5 × 10 mm. Import them as individual objects at 100% scale. Preserve their poses and [check the Arachne walls](../docs/print-orientation.md) before a fit test.
 
 ## Obstructed slide
 

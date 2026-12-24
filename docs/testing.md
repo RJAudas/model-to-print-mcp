@@ -27,7 +27,7 @@ For a release, repeat in a clean clone through Codex with and without the option
 
 ## Slicer check
 
-Import the clear pair separately at 100% scale in Bambu Studio. Expect 36 × 16 × 6 mm and 10 × 14 × 6.5 mm, allowing the arranged parts to rotate about Z. Check the bottom contacts, narrowing rail, carriage cavity, bridge and top layers. Record versions, warnings and untested checks. Do not send a print.
+Import the clear pair separately at 100% scale in Bambu Studio. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.
 
 ## Changes
 

@@ -85,11 +85,21 @@ async def sample_linear_motion(
 
 
 @mcp.tool()
-async def export_stl(ctx: Context, job_id: ID, folder: Name) -> dict[str, object]:
-    """Release an unchanged, validated job into a new subfolder of the configured output root."""
+async def export_stl(
+    ctx: Context,
+    job_id: ID,
+    folder: Name,
+    profile_axes: dict[Part, Literal["X", "Y", "Z"]] | None = None,
+) -> dict[str, object]:
+    """Export validated STLs. Stand dovetails on end for continuous XY wall paths.
+
+    For other straight extrusions loaded across their profile, optionally map part
+    IDs to the world extrusion axis. Other parts retain their pose. Verify walls
+    in the slice using the returned defaults. STL cannot carry process settings.
+    """
     service = session(ctx)
     async with service.serial():
-        return await service.export(job_id, folder)
+        return await service.export(job_id, folder, profile_axes)
 
 
 def main():

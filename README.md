@@ -18,9 +18,15 @@ The clear example produces 17 samples and two STLs. In the blocked example, both
 | `create_dovetail_slide` | Add one rail and carriage to a new collection after saving a recovery copy. |
 | `check_mesh` | Check evaluated solids and start a job for the chosen parts. |
 | `sample_linear_motion` | Check a moving part against the specified stationary parts and report the first overlap. |
-| `export_stl` | Recheck the job and release all verified files together under a new folder. |
+| `export_stl` | Recheck the job, orient the print copies and release the verified files together. |
 
 See [the contracts and limitations](docs/tools.md) and [testing guide](docs/testing.md). The optional [Codex skill](skills/blender-print/SKILL.md) explains the workflow. Validation is enforced by the server even when the skill is absent.
+
+## Print orientation
+
+The dovetail prints on end so each layer contains the jaws and their backing. Flipping the carriage onto its back removes the bridge but leaves a narrow joint between layers at each jaw. The server measures each root separately. It keeps the assembled Blender objects in place for travel checks.
+
+The toolkit defaults to **Arachne**. STL cannot store slicer settings. Use the [process helper and wall check](docs/print-orientation.md) to prepare a separate process and test the actual toolpaths. A seam or split inner loop can interrupt a bend even with two walls selected.
 
 ## What passes mean
 

@@ -172,7 +172,9 @@ def measure(obj, graph):
             "tiny_edges": sum(e.calc_length() < 1e-7 for e in bm.edges),
         }
         count = components(bm)
-        digest = token(vertices, faces, triangles, [tuple(row) for row in matrix])
+        slide = obj.get("print_slide_id", "")
+        role = obj.get("print_slide_role", "")
+        digest = token(vertices, faces, triangles, [tuple(row) for row in matrix], slide, role)
         report = {
             "id": object_id(obj),
             "name": obj.name,
@@ -183,8 +185,8 @@ def measure(obj, graph):
             "components": count,
             "issues": issues,
             "triangles": len(triangles),
-            "slide": obj.get("print_slide_id", ""),
-            "role": obj.get("print_slide_role", ""),
+            "slide": slide,
+            "role": role,
             "passed": bool(triangles) and volume > 1e-7 and count == 1 and not any(issues.values()),
         }
         return report, (vertices, faces, triangles)

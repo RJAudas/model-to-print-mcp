@@ -172,6 +172,19 @@ def test_second_file_failure_rolls_back(service, tmp_path):
     assert not list((tmp_path / "out").iterdir())
 
 
+def test_orientation_never_bypasses_staging(service, tmp_path):
+    key = job(service)
+    with pytest.raises(ValueError, match="axis"):
+        run(service.export(key, "wrong", {"3": "X"}))
+    assert "stage" not in service.lab.calls
+    with pytest.raises(ValueError, match="flat ends"):
+        run(service.export(key, "unsupported", {"2": "Z"}))
+    assert not list((tmp_path / "out").iterdir())
+    result = run(service.export(key, "plain"))
+    assert result["slicer_defaults"]["wall_generator"] == "arachne"
+    assert all(f["orientation"]["mode"] == "as_modeled" for f in result["files"])
+
+
 def test_interrupted_write_no_retry(service):
     service.lab.hang = True
     key = job(service)

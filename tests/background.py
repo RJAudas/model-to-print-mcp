@@ -128,10 +128,30 @@ def slide(target, temp):
     expected = {i: p["fingerprint"] for i, p in clean["parts"].items()}
     run("stage", target=target, ids=[rail, cap], expected=expected, directory=str(out))
     assert run("inspect") == before
+    from blender_print_mcp.validation.orientation import orient
     from blender_print_mcp.validation.stl import verify
 
     for i in (rail, cap):
         assert verify(out / f"part-{i}.stl", clean["parts"][i])["triangles"] == 28
+    for i, dims, area, widths in (
+        (rail, [16, 6, 36], 64, [6]),
+        (cap, [14, 6.5, 10], 56, [1.625, 1.625]),
+    ):
+        result = orient(out / f"part-{i}.stl", clean["parts"][i], None)
+        assert result["dimensions_mm"] == dims
+        orientation = result["orientation"]
+        assert orientation["end_face_mm2"] == area and orientation["bed_face"] == "-X"
+        assert orientation["shoulders"][0]["root_widths_mm"] == widths
+        assert orientation["shoulders"][0]["flat_joint_areas_mm2"] == [w * dims[2] for w in widths]
+    assert run("inspect") == before and sweep(target, cap, [rail])["passed"]
+    carriage = core.resolve([cap])[0]
+    carriage["print_slide_role"] = "rail"
+    stale = Path(temp) / "stale"
+    stale.mkdir()
+    rejects("stage", target=target, ids=[rail, cap], expected=expected, directory=str(stale))
+    assert not list(stale.iterdir())
+    assert run("check", target=target, ids=[cap])["parts"][cap]["fingerprint"] != expected[cap]
+    carriage["print_slide_role"] = "carriage"
     stop = core.object_id(cube("Stop", (18.5, 5.5, 4), (1, 1, 1)))
     bad = sweep(target, cap, [rail, stop])
     assert not bad["passed"] and bad["first_blocked_mm"] == 4, bad
