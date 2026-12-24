@@ -5,7 +5,7 @@ import json
 import math
 import os
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,12 +37,17 @@ def fingerprints(parts):
     return {k: v["fingerprint"] for k, v in parts.items()}
 
 
+REVIEW_TARGET = ("pid", "file", "scene", "target_id")
+
+
 class Session:
     def __init__(self, lab):
         self.lab = lab
         self.gate = asyncio.Lock()
         self.scene = None
         self.jobs = {}
+        # A recheck can replace a job, but cannot drop a requested review.
+        self.review_parts = set()
         self.state = state_directory()
         self.state.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(
@@ -95,7 +100,7 @@ class Session:
             and re.fullmatch("[a-f0-9]{32}", result["scene_key"]),
             "Invalid inspection response.",
         )
-        if not self.scene or self.scene["target_id"] != result["target_id"]:
+        if not self.scene or any(self.scene[k] != result[k] for k in REVIEW_TARGET):
             self.jobs.clear()
         self.scene = result
         return result
@@ -107,12 +112,27 @@ class Session:
 
     def job(self, key):
         require(
-            self.scene and key in self.jobs, "No current job. Inspect and check the parts again."
+            self.scene and key in self.jobs,
+            "No current job. Inspect the intended project, repeat checks and review again.",
         )
         return self.jobs[key]
 
-    async def check(self, target_id, ids):
+    def new_review(self, job):
+        # The job ID survives a new motion pass. Its review must not.
+        identity = {k: self.scene[k] for k in REVIEW_TARGET}
+        job["review"] = dict(
+            identity,
+            revision=uuid4().hex,
+            review_required=any(
+                (identity["target_id"], i) in self.review_parts for i in job["exports"]
+            ),
+        )
+        return dict(job["review"], export_ids=list(job["exports"]))
+
+    async def check(self, target_id, ids, *, review_required=False):
         self.target(target_id)
+        if review_required:
+            self.review_parts.update((target_id, i) for i in ids)
         for k, j in list(self.jobs.items()):
             if set(j["parts"]).intersection(ids):
                 self.jobs.pop(k)
@@ -128,7 +148,7 @@ class Session:
             return dict(report, job_id=None)
         key = uuid4().hex
         self.jobs[key] = {"parts": parts, "exports": ids, "motion": None}
-        return dict(report, job_id=key)
+        return dict(report, job_id=key, review=self.new_review(self.jobs[key]))
 
     async def create(self, target_id, **params):
         self.target(target_id)
@@ -281,10 +301,41 @@ class Session:
                 "Invalid motion summary.",
             )
             job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
+            return dict(result, job_id=job_id, review=self.new_review(job))
         return dict(result, job_id=job_id)
 
+    @contextmanager
+    def live_check(self, job_id):
+        """Retire stale reviews without retrying a write or switching targets."""
+        try:
+            yield
+        except ValueError as exc:
+            self.jobs.pop(job_id, None)
+            raise ValueError(
+                f"{exc} Inspect the intended project, repeat checks and review the design again."
+            ) from exc
+
+    async def recheck(self, job_id, checks, when):
+        with self.live_check(job_id):
+            current = await self.request("check", ids=list(checks))
+            valid_report(current["parts"], checks)
+            require(
+                current["passed"] is True
+                and all(p["passed"] for p in current["parts"].values())
+                and fingerprints(current["parts"]) == checks,
+                f"Parts changed {when}.",
+            )
+
     async def export(
-        self, job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None
+        self,
+        job_id,
+        folder,
+        profile_axes=None,
+        load_axes=None,
+        build_axes=None,
+        wall_bends=None,
+        *,
+        approved_revision=None,
     ):
         import tempfile
 
@@ -319,6 +370,13 @@ class Session:
                 "A complete passing motion check is required.",
             )
             checks = tested["fingerprints"]
+        review = job["review"]
+        if review["review_required"] or approved_revision is not None:
+            require(
+                approved_revision == review["revision"],
+                "Missing or stale approval. Present the latest design for review and obtain "
+                "approval for this revision before exporting.",
+            )
         root = Path(setting("OUTPUT") or "")
         require(
             root.is_absolute() and not str(root).startswith("\\\\"),
@@ -332,7 +390,8 @@ class Session:
         with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as tmp:
             batch = Path(tmp) / "batch"
             batch.mkdir()
-            data = await self.request("stage", ids=ids, expected=checks, directory=str(batch))
+            with self.live_check(job_id):
+                data = await self.request("stage", ids=ids, expected=checks, directory=str(batch))
             require([rec["id"] for rec in data["files"]] == ids, "Incomplete file set.")
             require(
                 {p.name for p in batch.iterdir()} == {f"part-{i}.stl" for i in ids},
@@ -349,9 +408,25 @@ class Session:
                     build=build_axes.get(key),
                 )
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
+            # Studio runs in a worker. Keep all Lab calls on the owning event loop
+            # under the existing session lock, including on a seam retry.
+            loop = asyncio.get_running_loop()
+
+            def before_slice():
+                check = self.recheck(job_id, checks, "before slicing")
+                asyncio.run_coroutine_threadsafe(check, loop).result()
+
             # A cancelled call must leave staging in place until Studio exits.
             worker = asyncio.create_task(
-                asyncio.to_thread(make_project, batch, folder, verified, parts, wall_bends)
+                asyncio.to_thread(
+                    make_project,
+                    batch,
+                    folder,
+                    verified,
+                    parts,
+                    wall_bends,
+                    before_slice=before_slice,
+                )
             )
             try:
                 project = await asyncio.shield(worker)
@@ -361,17 +436,12 @@ class Session:
             if project["status"] == "sliced":
                 # Blender remains interactive while Studio works. Include every
                 # tested obstacle, even those outside the exported batch.
-                current = await self.request("check", ids=list(checks))
-                valid_report(current["parts"], checks)
-                require(
-                    current["passed"] is True
-                    and all(p["passed"] for p in current["parts"].values())
-                    and fingerprints(current["parts"]) == checks,
-                    "Parts changed while slicing. Run the checks again.",
-                )
+                await self.recheck(job_id, checks, "while slicing")
             batch.rename(output_path(root, folder))
         return {
             "job_id": job_id,
+            "review": dict(review, export_ids=list(ids)),
+            "approved_revision": approved_revision,
             "files": verified,
             "slicer_defaults": PRINT_DEFAULTS.copy(),
             "studio_project": project,

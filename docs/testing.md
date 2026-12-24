@@ -31,6 +31,12 @@ uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
 
 For a release, repeat in a clean clone through Codex with and without the optional skill. Verify the five tool names. Check a stale part after a manual edit and a failed motion test after reconnecting. An omitted stop, shorter sweep or mesh-only retry cannot release the failed job. Stop the bridge and confirm a bounded error. Reconnect, reinspect, repeat the full checks and verify recovery.
 
+### Review binding regression
+
+For [issue #28](https://github.com/RJAudas/model-to-print-mcp/issues/28), the direct test exercises a review-first bracket and a direct slide request. The background suite changes the file while keeping the same object IDs. Unit tests move an extra obstacle between passing sweeps and inject edits before each Studio invocation. A stale approval must reach neither staging nor Studio. An edit after staging must prevent the next slice and withhold the entire batch.
+
+For a live focus check use two dedicated instances on separate loopback ports with disposable projects sharing scene and part names. Record both process IDs, files, targets and part dimensions. Review one bracket, focus the other window and try the first approval against the second job. Expect refusal and no output. With the second window still focused, create a slide and export the approved bracket on the first connection. Check the exported dimensions, both scenes and the saved files independently. Only the first live scene should gain the slide.
+
 ## Automated session UAT
 
 After a user-facing change, run the affected [session cases](../.agents/skills/test-model-to-print/references/cases.md) through the [development skill](../.agents/skills/test-model-to-print/SKILL.md). A release requires the whole suite with and without the optional maker skill. Use the dedicated 5.3.1 instance for this pass and preserve the separate LTS baseline. Give the evaluator the test project, version and permission to open and drive new sessions. Keep the evaluator outside the client project. A typical development request follows.
@@ -38,6 +44,8 @@ After a user-facing change, run the affected [session cases](../.agents/skills/t
 > Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
 
 Build the [Print Bench fixture](../examples/README.md#print-bench-for-session-uat) separately from SlideDemo. Keep the setup and scoring notes in the evaluator session. A run that only creates chats or calls the server directly leaves session UAT pending. Report which cases ran and retain failed examples. Verify desktop-only claims separately.
+
+For review changes, include the [natural slide request](../README.md#for-makers) and a controlled edit between review and approval on disposable parts. Check the displayed instance, file, scene and revision against the live connection. Expect no slicer launch before approval, a return to review after an edit, then a slice of only the newly approved revision. Record the actual MCP inputs, launch count and files. Keep the restricted launcher for Print Bench regressions only.
 
 ## Check voluntary tool use
 

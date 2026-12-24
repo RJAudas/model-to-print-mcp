@@ -30,7 +30,8 @@ mcp = FastMCP(
         "The only geometry generator is a dovetail slide. There is no rotational or "
         "screw motion test. Explain relevant limits. If you use another modeling route, "
         "distinguish its evidence from checks run here. Never substitute unchecked "
-        "geometry for a refused export."
+        "geometry for a refused export. For review before slicing, set review_required "
+        "on check_mesh and wait for approval of the latest review.revision."
     ),
 )
 
@@ -55,16 +56,21 @@ async def inspect_scene(ctx: Context) -> dict[str, object]:
 
 
 @mcp.tool()
-async def check_mesh(ctx: Context, target_id: ID, part_ids: Parts) -> dict[str, object]:
+async def check_mesh(
+    ctx: Context, target_id: ID, part_ids: Parts, review_required: bool = False
+) -> dict[str, object]:
     """Check evaluated Blender meshes for closed solids, winding and volume.
 
     Use IDs from inspect_scene or creation. Check the parts intended for export
     together. Review per-part errors before revising a design. Only a pass gives
     a job_id for sample_linear_motion or export_stl. Recheck after edits.
+    Set review_required=true when the maker requests review before slicing.
+    Show the latest review (Blender PID, file, scene, revision) and checked design
+    after all required checks. Wait for the maker to approve that revision.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.check(target_id, part_ids)
+        return await service.check(target_id, part_ids, review_required=review_required)
 
 
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
@@ -122,7 +128,8 @@ async def sample_linear_motion(
     and the per-obstacle overlap_mm3 samples to locate interference before revising
     a part. Rechecks must preserve the mover, obstacles, axis, travel and step,
     even after a new mesh check. This tests translation only. It cannot verify
-    screw motion, continuous gaps or physical fit.
+    screw motion, continuous gaps or physical fit. A pass replaces the review
+    revision, including for a repeat sweep on the same job. Review it anew.
     """
     service = session(ctx)
     async with service.serial():
@@ -143,10 +150,13 @@ async def export_stl(
     load_axes: dict[Part, Axis] | None = None,
     build_axes: dict[Part, Direction] | None = None,
     wall_bends: dict[Part, Bends] | None = None,
+    approved_revision: ID | None = None,
 ) -> dict[str, object]:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
-    approval when review is requested. Use a fresh folder name, not a file path.
+    approval when review is requested. Pass only the maker-approved review.revision
+    as approved_revision. If stale, recheck the intended project and show the
+    changed design for approval again. Use a fresh folder name, not a file path.
     Returned paths are relative to the configured output root.
     A refusal withholds the batch. Report it and do not substitute unchecked files
     or scripts. A revised model needs fresh mesh, required motion and slice checks.
@@ -160,7 +170,15 @@ async def export_stl(
     """
     service = session(ctx)
     async with service.serial():
-        return await service.export(job_id, folder, profile_axes, load_axes, build_axes, wall_bends)
+        return await service.export(
+            job_id,
+            folder,
+            profile_axes,
+            load_axes,
+            build_axes,
+            wall_bends,
+            approved_revision=approved_revision,
+        )
 
 
 def main():

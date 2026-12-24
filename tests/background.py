@@ -187,6 +187,32 @@ def lid(target):
     print("PASS existing box, sliding lid, moved stop")
 
 
+def switch_project(target, temp):
+    # Save As preserves even the session IDs and evaluated geometry. The file
+    # must still be part of the binding on both write paths.
+    part = core.object_id(bpy.data.objects["Lid"])
+    expected = {part: run("check", target=target, ids=[part])["parts"][part]["fingerprint"]}
+    other = Path(temp) / "other.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(other))
+    before = run("inspect")
+    assert before["target_id"] != target and before["scene"] == "SlideDemo"
+    assert run("check", target=before["target_id"], ids=[part])["passed"]
+    out = Path(temp) / "wrong-project"
+    out.mkdir()
+    rejects("stage", target=target, ids=[part], expected=expected, directory=str(out))
+    rejects(
+        "create",
+        target=target,
+        rail_mm=36,
+        carriage_mm=10,
+        gap_mm=0.25,
+        collection="Wrong",
+        recovery=str(out),
+    )
+    assert not list(out.iterdir()) and run("inspect") == before
+    print("PASS same parts and scene in another file, no redirected write")
+
+
 def main():
     scene = bpy.context.scene
     scene.name = "SlideDemo"
@@ -198,6 +224,7 @@ def main():
         bracket(target)
         slide(target, temp)
         lid(target)
+        switch_project(target, temp)
 
 
 if __name__ == "__main__":

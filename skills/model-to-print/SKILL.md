@@ -27,7 +27,7 @@ Use `create_dovetail_slide` only for a new dovetail matching the generator's pro
 
 ## Choose the checks
 
-- Call `check_mesh` with the IDs to export. A selected bracket can use the resulting job directly. Explain defects per part if no job was issued.
+- Call `check_mesh` with the IDs to export. Set `review_required=true` if the maker asks for review before slicing, including after reconnecting. A selected bracket can use the resulting job directly. Explain defects per part if no job was issued.
 - For generated slides or requested travel, use `sample_linear_motion` on that job. Identify the moving part, every fixed part including stops, signed world axis, distance and step. The generated carriage moves against its rail. Include obstacles even when they will stay out of the STL files.
 - Report the sample interval, first blocked position and obstacle when present. Use the overlap at that position to guide a revision when requested. Distinguish contact from positive volume. A clear result covers the tested positions only. Leave clearance, retention, strength and physical fit unverified unless supported by separate evidence.
 
@@ -37,7 +37,9 @@ On a failed or incomplete test, name the affected parts, show the measurement an
 
 Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
 
-With Studio configured, `export_stl` runs a test slice. If the maker asks for review first, wait for approval before calling it. Supply the passing job and a new folder name such as `bracket_01`, without a path. Returned paths are relative to the configured output root. Only link to a local file if you know its actual location.
+With Studio configured, `export_stl` runs a test slice. For a requested review, show the Blender instance (PID), file, scene and revision from the latest passing `review`, with the design, measurements, checks and remaining risks. Wait for the maker's approval of that revision. Supply that exact `review.revision` as `approved_revision`. Every successful recheck, including motion, replaces the revision. If the target or design changed, confirm the intended project, repeat checks and present the new revision for approval. Never carry an earlier approval forward or ask the maker to copy IDs.
+
+Supply the passing job and a new folder name such as `bracket_01`, without a path. Returned paths are relative to the configured output root. Only link to a local file if you know its actual location.
 
 Lead with `studio_project.path` and instruct the maker to open the 3MF as a project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created and prepare an editable Arachne project using the available local workflow before claiming a Studio handoff. Never skip an obstacle, shorten the test or bypass a refused export.
 

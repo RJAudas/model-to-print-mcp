@@ -50,8 +50,18 @@ async def exercise(path):
             )
         target = data["target_id"]
         batch = uuid4().hex[:8]
-        bracket = await call("check_mesh", target_id=target, part_ids=[objects["Bracket"]])
-        one = await call("export_stl", job_id=bracket["job_id"], folder="bracket-" + batch)
+        bracket = await call(
+            "check_mesh", target_id=target, part_ids=[objects["Bracket"]], review_required=True
+        )
+        review = bracket["review"]
+        assert all(review[k] == data[k] for k in ("pid", "file", "scene", "target_id"))
+        assert review["export_ids"] == [objects["Bracket"]] and review["review_required"]
+        request = {"job_id": bracket["job_id"], "folder": "bracket-" + batch}
+        refused = await client.call_tool("export_stl", request)
+        assert refused.isError and "approval" in str(refused.content)
+        assert not (Path(os.environ["MODEL_TO_PRINT_OUTPUT"]) / request["folder"]).exists()
+        one = await call("export_stl", **request, approved_revision=review["revision"])
+        assert one["review"] == review and one["approved_revision"] == review["revision"]
         assert one["files"][0]["dimensions_mm"] == [20, 12, 4]
         assert len(one["files"][0]["orientation"]["candidates"]) == 6
         if os.getenv("MODEL_TO_PRINT_STUDIO"):
@@ -71,6 +81,7 @@ async def exercise(path):
                 job_id=bracket["job_id"],
                 folder="marked-" + batch,
                 wall_bends={objects["Bracket"]: [mark]},
+                approved_revision=review["revision"],
             )
             assert marked["studio_project"]["wall_bends"][0]["requested_checks"] == 20
             assert marked["files"][0]["orientation"]["toolpaths_verified"]
