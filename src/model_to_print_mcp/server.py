@@ -31,7 +31,9 @@ mcp = FastMCP(
         "screw motion test. Explain relevant limits. If you use another modeling route, "
         "distinguish its evidence from checks run here. Never substitute unchecked "
         "geometry for a refused export. For review before slicing, set review_required "
-        "on check_mesh and wait for approval of the latest review.revision."
+        "on check_mesh. Complete motion checks before asking for approval of the "
+        "latest review.revision. For a new slide with no specified travel, use the "
+        "generator's full_travel in one sample_linear_motion call."
     ),
 )
 
@@ -99,6 +101,9 @@ async def create_dovetail_slide(
     dimensions to use the reference design. Gap is horizontal mm per side and
     affects fit. Do not change fit to bypass a failed wall check.
     Returns rail_id and carriage_id in a new collection without saving over the source.
+    For an unspecified travel check, pass the returned full_travel fields (axis,
+    reverse_mm and travel_mm) together to sample_linear_motion. They cover the
+    fully engaged range from the assembled pose. Honor explicit travel instead.
     Omit collection to use Dovetail or choose an unused name without spaces.
     """
     service = session(ctx)
@@ -118,23 +123,37 @@ async def sample_linear_motion(
     job_id: ID,
     moving: Part,
     fixed: Parts,
-    axis: Literal["X", "Y", "Z", "-X", "-Y", "-Z"] = "X",
+    axis: Direction = "X",
     travel_mm: Distance = 16,
     step_mm: Distance = 1,
+    reverse_mm: Annotated[float, Field(ge=0, le=10000, allow_inf_nan=False)] = 0,
 ) -> dict[str, object]:
     """Test straight travel for a mesh job using a signed world axis and mm.
 
+    Use ONE call for both directions. Sample from -reverse_mm through the current
+    pose (0) to +travel_mm along axis. For a new slide without a specified range,
+    use the generator's full_travel fields. Do not split the sweep into two calls.
+    For a one-way request leave reverse_mm at zero. Limit samples times obstacles
+    to 512, including both endpoints.
+
     Include every fixed obstacle, even those outside the export. Use first_blocked_mm
     and the per-obstacle overlap_mm3 samples to locate interference before revising
-    a part. Rechecks must preserve the mover, obstacles, axis, travel and step,
-    even after a new mesh check. This tests translation only. It cannot verify
-    screw motion, continuous gaps or physical fit. A pass replaces the review
-    revision, including for a repeat sweep on the same job. Review it anew.
+    a part. Rechecks must preserve the mover, obstacles, axis, both extents and step,
+    even after a new mesh check. This tests sampled translation only, not screw
+    motion, continuous gaps or physical fit. A refused or failed check invalidates
+    the pass. Each pass replaces the review revision. If review was requested,
+    present only the final passing revision and use it directly after approval.
     """
     service = session(ctx)
     async with service.serial():
         return await service.sample(
-            job_id, moving=moving, fixed=fixed, axis=axis, travel_mm=travel_mm, step_mm=step_mm
+            job_id,
+            moving=moving,
+            fixed=fixed,
+            axis=axis,
+            travel_mm=travel_mm,
+            step_mm=step_mm,
+            reverse_mm=reverse_mm,
         )
 
 

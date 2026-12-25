@@ -47,6 +47,8 @@ Build the [Print Bench fixture](../examples/README.md#print-bench-for-session-ua
 
 For review changes, include the [natural slide request](../README.md#for-makers) and a controlled edit between review and approval on disposable parts. Check the displayed instance, file, scene and revision against the live connection. Expect no slicer launch before approval, a return to review after an edit, then a slice of only the newly approved revision. Record the actual MCP inputs, launch count and files. Keep the restricted launcher for Print Bench regressions only.
 
+For the unchanged natural slide, verify one sweep covers the fully engaged range before review. Derive both endpoints from the measured rail and carriage. The default offsets span −5 through +21 mm along X, including zero. Expect one approval and an export using that exact motion revision. A second approval on the unchanged slide or a check of only one end fails this case. Keep explicit one-way regressions separate.
+
 ## Check voluntary tool use
 
 Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) in the normal modeling workspace with the standard server and scripting available. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.

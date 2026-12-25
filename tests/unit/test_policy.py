@@ -58,6 +58,11 @@ def test_discovery_explains_reusable_results_and_export_destination():
     assert tools["check_mesh"].inputSchema["properties"]["review_required"]["default"] is False
     assert "first_blocked_mm" in tools["sample_linear_motion"].description
     assert "revision" in tools["sample_linear_motion"].description
+    assert "full_travel" in tools["create_dovetail_slide"].description
+    motion = tools["sample_linear_motion"]
+    assert "reverse_mm" in motion.description
+    reverse = motion.inputSchema["properties"]["reverse_mm"]
+    assert reverse["default"] == reverse["minimum"] == 0 and reverse["maximum"] == 10000
     export = tools["export_stl"]
     assert "approved_revision" in export.inputSchema["properties"]
     assert "approved_revision" in export.description
@@ -284,6 +289,79 @@ def test_reverse_sweep_explains_required_motion_after_recheck(service):
     with pytest.raises(ValueError, match="motion check"):
         run(service.export(key, "unverified"))
     assert sample(service, key)["passed"]
+
+
+def test_two_sided_review_and_reconnect(service, tmp_path, monkeypatch):
+    original = service.lab.call
+    offsets = [-1.5, -1, 0, 1, 2]
+
+    async def simulate(action, **kw):
+        if action != "motion":
+            return await original(action, **kw)
+        assert kw["reverse_mm"] == 1.5 and kw["travel_mm"] == 2
+        stop = -1 if service.lab.fail_motion else None
+        return {
+            "parts": {k: service.lab.parts[k] for k in kw["expected"]},
+            "samples": [{"mm": x, "overlap_mm3": {"2": 0, "3": int(x == stop)}} for x in offsets],
+            "passed": stop is None,
+            "first_blocked_mm": stop,
+            "inconclusive_mm": [],
+        }
+
+    monkeypatch.setattr(service.lab, "call", simulate)
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "X", "travel_mm": 2, "step_mm": 1}
+    blocked = run(service.sample(job(service), **args, reverse_mm=1.5))
+    assert not blocked["passed"] and blocked["first_blocked_mm"] == -1
+    assert "review" not in blocked
+    fresh = Session(service.lab)
+    run(fresh.inspect())
+    key = run(fresh.check("test", ["1", "2"], review_required=True))["job_id"]
+    for reverse in (0, 1, 2):
+        with pytest.raises(ValueError, match="reverse 1.5 mm"):
+            run(fresh.sample(key, **args, reverse_mm=reverse))
+        with pytest.raises(ValueError, match="motion check"):
+            run(fresh.export(key, "partial"))
+    assert not (tmp_path / "out").exists()
+    service.lab.fail_motion = False
+    first = run(fresh.sample(key, **args, reverse_mm=1.5))["review"]["revision"]
+    offsets[0] = 0  # A response of the right length can still omit the reverse endpoint.
+    with pytest.raises(ValueError, match="Missing motion sample"):
+        run(fresh.sample(key, **args, reverse_mm=1.5))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "partial", approved_revision=first))
+    offsets[0] = -1.5
+    current = run(fresh.sample(key, **args, reverse_mm=1.5))["review"]["revision"]
+    with pytest.raises(ValueError, match="approval"):
+        run(fresh.export(key, "old", approved_revision=first))
+    assert "stage" not in service.lab.calls
+    assert run(fresh.export(key, "both", approved_revision=current))["approved_revision"] == current
+
+
+def test_legacy_motion_without_reverse_extent(service):
+    service.lab.fail_motion = False
+    assert sample(service, job(service))["passed"]
+    assert service.entries()[0]["motion"] == {"axis": "X", "travel_mm": 2, "step_mm": 1}
+    fresh = Session(service.lab)
+    run(fresh.inspect())
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "X", "travel_mm": 2, "step_mm": 1}
+    key = job(fresh)
+    assert run(fresh.sample(key, **args, reverse_mm=0))["passed"]
+    with pytest.raises(ValueError, match="original motion"):
+        run(fresh.sample(key, **args, reverse_mm=1))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "invalidated"))
+
+
+def test_reverse_extent_counts_against_budget(service):
+    key = job(service)
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "-X", "travel_mm": 250, "step_mm": 1}
+    with pytest.raises(ValueError, match="512"):
+        run(service.sample(key, **args, reverse_mm=5.1))
+    assert not service.entries()
+    with pytest.raises(ValueError, match="Incomplete motion result"):
+        # Exactly 512 comparisons must reach the worker, which returns only three samples.
+        run(service.sample(key, **args, reverse_mm=5))
+    assert service.lab.calls.count("motion") == 1
 
 
 def test_rename_preserves_motion_requirements(service, tmp_path, monkeypatch):

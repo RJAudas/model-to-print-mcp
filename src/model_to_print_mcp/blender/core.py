@@ -299,11 +299,23 @@ def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
         info = check(ids)
         if not info["passed"]:
             raise ValueError("Generated solids failed mesh checks.")
+        # Offsets from the assembled pose for which the entire carriage is on the rail.
+        rail_bounds = info["parts"][ids[0]]["bounds_mm"]
+        cap_bounds = info["parts"][ids[1]]["bounds_mm"]
+        left = cap_bounds[0][0] - rail_bounds[0][0]
+        right = rail_bounds[1][0] - cap_bounds[1][0]
+        # travel_mm must be positive even if the carriage starts at the right end.
+        travel = (
+            {"axis": "X", "reverse_mm": left, "travel_mm": right}
+            if right >= 0.001
+            else {"axis": "-X", "reverse_mm": right, "travel_mm": left}
+        )
         return {
             "collection": group.name,
             "rail_id": ids[0],
             "carriage_id": ids[1],
             "gap_mm": gap_mm,
+            "full_travel": travel,
             "parts": info["parts"],
             "recovery": backup.name,
         }
@@ -349,13 +361,14 @@ def overlap(mover, stop):
         mover.modifiers.remove(modifier)
 
 
-def motion(moving, fixed, axis, travel_mm, step_mm, expected):
+def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
     ids = [moving, *fixed]
     reports, shapes = snapshot(ids, expected)
     if not all(r["passed"] for r in reports.values()):
         raise ValueError("Each obstacle must also be a closed valid mesh.")
-    count = math.ceil(travel_mm / step_mm)
-    if (count + 1) * len(fixed) > 512:
+    backward = math.ceil(reverse_mm / step_mm)
+    forward = math.ceil(travel_mm / step_mm)
+    if (backward + forward + 1) * len(fixed) > 512:
         raise ValueError("Reduce the work to 512 or fewer pair comparisons.")
     vector = Vector((0, 0, 0))
     vector["XYZ".index(axis[-1])] = -1 if axis.startswith("-") else 1
@@ -365,8 +378,14 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected):
     uncertain = []
     end = time.monotonic() + 50
     with temporary_solids(shapes) as objects:
-        for i in range(count + 1):
-            distance = travel_mm if i == count else i * step_mm
+        # Anchor both legs at the live pose. Include each partial end step and zero once.
+        for i in range(-backward, forward + 1):
+            if i == -backward and backward:
+                distance = -reverse_mm
+            elif i == forward:
+                distance = travel_mm
+            else:
+                distance = i * step_mm
             objects[moving].location = vector * distance
             volumes = {}
             for obstacle in fixed:

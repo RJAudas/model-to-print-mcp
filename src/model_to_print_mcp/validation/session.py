@@ -197,6 +197,9 @@ class Session:
         moving = request["moving"]
         fixed = request["fixed"]
         motion = {k: request[k] for k in ("travel_mm", "step_mm", "axis")}
+        # Original one-way journals have no reverse extent. Keep their exact format.
+        if request.get("reverse_mm"):
+            motion["reverse_mm"] = request["reverse_mm"]
         for prev in self.required(job):
             original = prev["motion"]
             require(
@@ -205,7 +208,9 @@ class Session:
                 and all(any(self.matches(parts[k], m) for k in fixed) for m in prev["fixed"]),
                 "Repeat the original motion with the same mover and every recorded obstacle "
                 f"(axis {original['axis']}, travel {original['travel_mm']} mm, "
-                f"step {original['step_mm']} mm). A new mesh check does not reset this requirement.",
+                f"step {original['step_mm']} mm, reverse {original.get('reverse_mm', 0)} mm). "
+                "The prior pass is invalid. Complete the required sweep before asking for "
+                "approval. A new mesh check does not reset this requirement.",
             )
         entry = {
             "exports": [self.marker(p) for p in job["parts"].values()],
@@ -243,8 +248,13 @@ class Session:
         )
         job["motion_requested"] = True
 
-        count = math.ceil(request["travel_mm"] / request["step_mm"])
-        require((count + 1) * len(fixed) <= 512, "At most 512 part comparisons per request.")
+        reverse = request.get("reverse_mm", 0)
+        require(0 <= reverse <= 10000, "Invalid reverse distance.")
+        step = request["step_mm"]
+        backward = math.ceil(reverse / step)
+        forward = math.ceil(request["travel_mm"] / step)
+        count = backward + forward + 1
+        require(count * len(fixed) <= 512, "At most 512 part comparisons per request.")
         # Save obligations before geometry evaluation, which itself can disconnect.
         known = {p["id"]: p for p in self.scene["objects"]}
         known.update(job["parts"])
@@ -281,13 +291,17 @@ class Session:
         samples = result["samples"]
         valid_report(result["parts"], participants)
         require(
-            fingerprints(result["parts"]) == fingerprints(parts) and len(samples) == count + 1,
+            fingerprints(result["parts"]) == fingerprints(parts) and len(samples) == count,
             "Incomplete motion result.",
         )
         clear = True
-        for i, sample in enumerate(samples):
+        for i, sample in enumerate(samples, start=-backward):
             volumes = sample["overlap_mm3"]
-            distance = request["travel_mm"] if i == count else i * request["step_mm"]
+            distance = i * step
+            if i == -backward:
+                distance = -reverse
+            elif i == forward:
+                distance = request["travel_mm"]
             require(
                 set(volumes) == set(fixed) and sample["mm"] == distance,
                 "Missing motion sample or obstacle.",
