@@ -211,13 +211,25 @@ def snapshot(ids, expected=None):
     return parts, shapes
 
 
-def check(ids):
-    reports, _ = snapshot(ids)
-    return {
+def preview(shapes):
+    if sum(len(v) + len(t) for v, _, t in shapes.values()) > 12000:
+        return None
+    return {key: (vertices, triangles) for key, (vertices, _, triangles) in shapes.items()}
+
+
+def check(ids, capture=False):
+    reports, shapes = snapshot(ids)
+    result = {
         "parts": reports,
         "passed": all(r["passed"] for r in reports.values()),
         "untested": ["self-intersections", "wall thickness", "clearance", "printed fit"],
     }
+    if capture and (parts := preview(shapes)):
+        result["_view"] = {
+            "parts": parts,
+            "invalid": [k for k in parts if not reports[k]["passed"]],
+        }
+    return result
 
 
 def operations():
@@ -362,7 +374,7 @@ def overlap(mover, stop):
         mover.modifiers.remove(modifier)
 
 
-def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
+def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capture=False):
     ids = [moving, *fixed]
     reports, shapes = snapshot(ids, expected)
     if not all(r["passed"] for r in reports.values()):
@@ -402,7 +414,7 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
             if positive > 1e-4 and first is None:
                 first = distance
             samples.append({"mm": distance, "overlap_mm3": volumes})
-    return {
+    result = {
         "parts": reports,
         "samples": samples,
         "first_blocked_mm": first,
@@ -411,6 +423,19 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
         "passed": first is None and not uncertain,
         "scope": "Sampled volume only. Clearance, retention and physical fit untested.",
     }
+    if capture and (parts := preview(shapes)):
+        distance = first if first is not None else (uncertain[0] if uncertain else travel_mm)
+        at = next(s["overlap_mm3"] for s in samples if s["mm"] == distance)
+        result["_view"] = {
+            "parts": parts,
+            "moving": moving,
+            "axis": axis,
+            "mm": distance,
+            "offset": list(vector * distance),
+            "uncertain": distance in uncertain,
+            "blocked": [k for k, v in at.items() if v is not None and v > 1e-4],
+        }
+    return result
 
 
 def stage(ids, expected, directory):

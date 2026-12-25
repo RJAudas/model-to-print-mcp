@@ -11,12 +11,14 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-async def exercise(path):
+async def exercise(path, background=None):
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "model_to_print_mcp.server"],
         env={k: v for k, v in os.environ.items() if k.startswith(("BLENDER_", "MODEL_TO_PRINT_"))},
     )
+    if background:
+        params = StdioServerParameters(**background)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         handshake = await client.initialize()
         assert handshake.serverInfo.name == "model-to-print-mcp"
@@ -38,7 +40,7 @@ async def exercise(path):
         data = await call("inspect_scene")
         objects = {o["name"]: o["id"] for o in data["objects"]}
         if (
-            data["background"]
+            data["background"] != bool(background)
             or Path(data["file"]).resolve() != path
             or data["scene"] != "SlideDemo"
             or not {"Base", "Lid", "Lid stop", "Bracket"} <= objects.keys()
@@ -59,7 +61,7 @@ async def exercise(path):
         request = {"job_id": bracket["job_id"], "folder": "bracket-" + batch}
         refused = await client.call_tool("export_stl", request)
         assert refused.isError and "approval" in str(refused.content)
-        assert not (Path(os.environ["MODEL_TO_PRINT_OUTPUT"]) / request["folder"]).exists()
+        assert not (Path(params.env["MODEL_TO_PRINT_OUTPUT"]) / request["folder"]).exists()
         one = await call("export_stl", **request, approved_revision=review["revision"])
         assert one["review"] == review and one["approved_revision"] == review["revision"]
         assert one["files"][0]["dimensions_mm"] == [20, 12, 4]
@@ -96,7 +98,7 @@ async def exercise(path):
             assert not travel["passed"] and travel["first_blocked_mm"] == 4
             refused = await client.call_tool("export_stl", {"job_id": job, "folder": name})
             assert (
-                refused.isError and not (Path(os.environ["MODEL_TO_PRINT_OUTPUT"]) / name).exists()
+                refused.isError and not (Path(params.env["MODEL_TO_PRINT_OUTPUT"]) / name).exists()
             )
             print("Blocked at 4 mm. No slide files.")
         else:

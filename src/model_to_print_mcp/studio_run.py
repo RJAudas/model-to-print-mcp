@@ -1,9 +1,11 @@
 """Private inputs, process diagnostics and output lifetime for a Studio attempt."""
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -12,7 +14,10 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
+from .evidence import current
+from .quiet import command
 from .settings import state_directory
+from .slice_queue import check_cancelled
 from .validation.placement import UnverifiedPlacement, unverified
 from .validation.slice import SliceError, positive_height, require_output
 from .validation.walls import InterruptedWall
@@ -64,13 +69,14 @@ def load_profiles(presets, work):
 
 
 def run(studio, work, output, args, deadline):
+    check_cancelled()
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise SliceError("Studio exceeded its slice budget.")
     since = output.stat().st_mtime_ns
     try:
         with (output / "stdout.log").open("xb") as out, (output / "stderr.log").open("xb") as err:
-            result = subprocess.run(
+            cmd = command(
                 [
                     str(studio),
                     "--debug",
@@ -81,13 +87,28 @@ def run(studio, work, output, args, deadline):
                     str(output),
                     *map(str, args),
                 ],
+                output / "launch.jsonl",
+            )
+            env = dict(
+                os.environ,
+                APPDATA=str(work),
+                LOCALAPPDATA=str(work),
+                TEMP=str(work),
+                TMP=str(work),
+                TMPDIR=str(work),
+            )
+            if sys.platform != "win32":
+                for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+                    env.pop(name, None)
+            result = subprocess.run(
+                cmd,
                 cwd=output,
                 check=False,
                 timeout=remaining,
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
-                env=dict(os.environ, APPDATA=str(work), LOCALAPPDATA=str(work)),
+                env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
     except subprocess.TimeoutExpired:
@@ -132,12 +153,44 @@ def keep_failure(work, output, reason):
                 shutil.copyfile(source, failure / name)
 
 
+def trace_attempt(output, started, outcome):
+    """Retain original evidence only for explicitly configured test processes."""
+    dest = state_directory() / "attempts" / f"{started}-{output.name}"
+    dest.mkdir(parents=True)
+    hashes = {}
+    for p in output.iterdir():
+        if p.is_file() and not p.is_symlink() and not p.is_junction():
+            copy = dest / p.name
+            shutil.copyfile(p, copy)
+            with copy.open("rb") as stream:
+                hashes[p.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    evidence = current.get()
+    manifest = {
+        "source": evidence.source if evidence else {},
+        "evidence_id": evidence.key if evidence else None,
+        "stage": output.name,
+        "stage_outcome": outcome,
+        "started_ns": started,
+        "ended_ns": time.time_ns(),
+        "sha256": hashes,
+    }
+    (dest / "attempt.json").write_text(json.dumps(manifest), encoding="utf8")
+
+
 @contextmanager
 def attempt(work, stage, records):
     with stage_errors(work, stage, records) as output:
         output.mkdir()
-        # Read the file system's clock before Studio creates any outputs.
-        yield output, output.stat().st_mtime_ns
+        started = time.time_ns()
+        outcome = "failed"
+        try:
+            yield output, output.stat().st_mtime_ns
+            outcome = "passed"
+        finally:
+            if os.getenv("MODEL_TO_PRINT_TRACE") == "1":
+                # A missing manifest leaves the evaluator's check incomplete.
+                with suppress(OSError, ValueError):
+                    trace_attempt(output, started, outcome)
 
 
 @contextmanager

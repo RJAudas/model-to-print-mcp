@@ -3,7 +3,86 @@ from zipfile import ZipFile
 
 import pytest
 
-from model_to_print_mcp.studio import editable, validate_slice
+from model_to_print_mcp.process import Coupon, prepare
+from model_to_print_mcp.studio import editable, reference_coupon, validate_slice
+
+
+@pytest.fixture
+def slide():
+    inputs = {
+        "machine": {"name": "Bambu Lab P3C 0.4 nozzle", "nozzle_diameter": ["0.4"]},
+        "filament": {"name": "Bambu PLA Basic @BBL P3C"},
+        "process": {
+            "type": "process",
+            "name": "0.20mm Standard @BBL P3C",
+            "curr_bed_type": "Textured PEI Plate",
+            "layer_height": "0.2",
+            "initial_layer_line_width": "0.5",
+            "elefant_foot_compensation": "0.18",
+        },
+    }
+
+    def record(key, dims, area, at, widths):
+        return {
+            "id": key,
+            "triangles": 28,
+            "dimensions_mm": dims,
+            "orientation": {
+                "build_axis": "X",
+                "section_rise_axis": "Y",
+                "end_face_mm2": area,
+                "shoulders": [{"at_mm": at, "root_widths_mm": widths}],
+            },
+        }
+
+    records = [
+        record("1", [16, 6, 36], 64, 2, [6]),
+        record("2", [14, 6.50000024, 10], 55.400002, 4.00000024, [1.55000019] * 2),
+    ]
+    parts = {"1": {"slide": "pair", "role": "rail"}, "2": {"slide": "pair", "role": "carriage"}}
+    return records, parts, inputs
+
+
+def test_first_layer_follows_measured_carriage_section(slide):
+    records, parts, inputs = slide
+    process = inputs["process"]
+    wide = reference_coupon(records[::-1], parts, inputs)
+    assert wide is Coupon.GAP_030
+    settings = prepare(process, coupon=wide)
+    assert settings["seam_position"] == "back"
+    assert settings["initial_layer_line_width"] == "0.4"
+    assert settings["elefant_foot_compensation"] == "0.04"
+    assert process["elefant_foot_compensation"] == "0.18"
+    cap = records[1]["orientation"]
+    cap["end_face_mm2"] = 56
+    cap["shoulders"][0]["root_widths_mm"] = [1.625, 1.625]
+    standard = reference_coupon(records, parts, inputs)
+    assert standard is Coupon.GAP_025
+    assert prepare(process, coupon=standard) == prepare(process, coupon=True)
+    assert prepare(process, coupon=standard)["elefant_foot_compensation"] == "0.08"
+
+
+@pytest.mark.parametrize(
+    "variation", ["arm", "shape", "length", "pair", "nozzle", "bed", "material"]
+)
+def test_no_first_layer_calibration_for_other_parts_and_profiles(slide, variation):
+    records, parts, inputs = slide
+    cap = records[1]["orientation"]
+    if variation == "arm":
+        cap["shoulders"][0]["root_widths_mm"][0] = 1.56
+    elif variation == "shape":
+        cap["end_face_mm2"] = 55.5
+    elif variation == "length":
+        records[0]["dimensions_mm"][2] = 40
+    elif variation == "pair":
+        parts["1"]["slide"] = "other"
+    elif variation == "nozzle":
+        inputs["machine"]["nozzle_diameter"] = ["0.6"]
+    elif variation == "bed":
+        inputs["process"]["curr_bed_type"] = "Other"
+    else:
+        inputs["filament"]["name"] = "Other"
+    assert reference_coupon(records, parts, inputs) is None
 
 
 def test_editable_keeps_model_but_not_slice(tmp_path):

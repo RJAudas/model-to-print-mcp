@@ -1,5 +1,7 @@
 # Developing Model to Print
 
+- Use background verification by default. Never use Computer Use, desktop screenshots, input simulation, clipboard operations or foreground changes for test setup, execution, evaluation or recovery. Use the isolated runners in [testing](docs/testing.md). Leave genuine desktop checks to the maker. Desktop interaction for ordinary work requires an explicit request.
+
 - **Manual testing** is maker-led. Use [manual prompts](docs/manual-testing.md) as examples. Give the maker editable language and separate observable outcomes. Leave session creation, prompt entry and evaluation to the maker.
 - **Automated UAT** is a development step after changes to tools, skill behavior, integration or the print workflow and before release. Follow [the session UAT skill](.agents/skills/test-model-to-print/SKILL.md) for the affected cases. Include a natural request and relevant failure checks. Run the full suite before release with and without the maker skill. Use authorized fresh Codex sessions in a separate client project. If session creation or messaging is unavailable or unauthorized, record UAT as pending.
 - Keep [engineering checks](docs/testing.md), automated UAT, desktop observations and physical trials separate. A clean unit suite, API rehearsal or a chat waiting for input cannot close another category. Keep test output local. Do not print or publish during acceptance tests.

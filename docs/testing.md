@@ -10,12 +10,34 @@ Use synthetic data and keep test outputs out of source control. The default test
 uv sync --locked
 uv run --locked ruff check src tests examples
 uv run --locked pytest -q
-blender.exe -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python tests/background.py
+$env:BLENDER_EXE = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+$scratch = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+uv run --locked python tests/worker.py $scratch --background
 ```
 
-The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The Blender suite adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
+The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The offline Blender suite uses a disposable profile and the same private Windows launcher as the integration checks. It needs no bridge or Studio. It adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
 
-## Direct MCP integration check
+## Background integration checks
+
+Use the pinned Lab checkout and resolved test profiles from [Windows setup](windows.md). For unattended work, keep the maker's open Blender instance and live profile out of the test. Set these variables in a separate shell for the test processes. Use a new private run folder outside the repository.
+
+```powershell
+$env:BLENDER_EXE = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+$env:BLENDER_LAB_ADDON = "$local/lab/addon"
+$env:BLENDER_LAB_EXE = "$local/labenv/Scripts/blender-mcp.exe"
+$env:MODEL_TO_PRINT_STUDIO = $studio
+$env:MODEL_TO_PRINT_PROFILES = "$local/studio-profiles"
+$run = Join-Path $local ([guid]::NewGuid().ToString())
+uv run --locked python tests/worker.py "$run/clean" --demo clean
+uv run --locked python tests/worker.py "$run/blocked" --demo blocked
+uv run --locked python tests/parallel.py "$run/pair"
+```
+
+Each worker builds its own saved fixture, starts a background Blender process and polls the pinned Lab bridge on loopback. The restricted test launcher verifies its PID, file, version, scene and units. The worker owns its profile, state, port and exports. The evaluator has a separate control channel to observe the fixture, edit a bracket, move a stop or switch to another disposable file. No fixture operations are exposed to the agent. A stopped worker checks both source files and closes only its own process.
+
+The parallel regression checks that two copies with matching names cannot exchange approvals or evidence. It sends simultaneous exports and verifies the Windows process receipts, original diagnostic images, changed revision, collision and recovery. The existing unit, background and offline comparison suites need no display. Keep the interactive integration check below for explicit maker sessions only.
+
+### Manual integration check
 
 Prepare the [two demo files](../examples/README.md) and open one in a dedicated Blender window. Start the bridge. The following test adds a collection to the open disposable scene and writes a bracket STL. A clear scene also produces the pair. The blocked scene must produce no slide files. Run once per scene, changing the final filename to match the open file.
 
@@ -35,13 +57,32 @@ For a release, repeat in a clean clone through Codex with and without the option
 
 For [issue #28](https://github.com/RJAudas/model-to-print-mcp/issues/28), the direct test exercises a review-first bracket and a direct slide request. The background suite changes the file while keeping the same object IDs. Unit tests move an extra obstacle between passing sweeps and inject edits before each Studio invocation. A stale approval must reach neither staging nor Studio. An edit after staging must prevent the next slice and withhold the entire batch.
 
-For a live focus check use two dedicated instances on separate loopback ports with disposable projects sharing scene and part names. Record both process IDs, files, targets and part dimensions. Review one bracket, focus the other window and try the first approval against the second job. Expect refusal and no output. With the second window still focused, create a slide and export the approved bracket on the first connection. Check the exported dimensions, both scenes and the saved files independently. Only the first live scene should gain the slide.
+The maker can separately verify a real foreground switch between two disposable instances with matching scene and part names. Expect an approval for the first instance to fail against the second. Only the intended instance should change. Automated review cases must never wait for a foreground PID, activate a window or count this observation as passed.
 
 ## Automated session UAT
 
 After a user-facing change, run the affected [session cases](../.agents/skills/test-model-to-print/references/cases.md) through the [development skill](../.agents/skills/test-model-to-print/SKILL.md). A release requires the whole suite with and without the optional maker skill. Use the dedicated 5.3.1 instance for this pass and preserve the separate LTS baseline. Give the evaluator the test project, version and permission to open and drive new sessions. Keep the evaluator outside the client project. A typical development request follows.
 
 > Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
+
+Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the five print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
+
+Use the background environment above. Omit `--run` for prompt preparation. Only use it with permission to start and drive fresh test sessions. Supply the verified project path and a fresh worker folder for each case. Keep each case's follow-ups in the original thread.
+
+```powershell
+$project = Join-Path $HOME 'Documents/ChatGPT/UAT Sessions'
+uv run --locked python tests/session_uat.py "$run/slide" --project $project --case R1 --skill --run
+uv run --locked python tests/session_uat.py "$run/clearance" --project $project --case C4 --skill --run
+uv run --locked python tests/session_uat.py "$run/stop" --project $project --case C3 --run
+```
+
+Independent invocations can overlap. R1 is the natural README review request. C4 separately exercises the 0.30 mm fit even if R1 chooses a different clearance. The other cases come from the [case list](../.agents/skills/test-model-to-print/references/cases.md). Remove `--skill` for the comparison without the maker skill.
+
+If the project already contains files, the runner starts the client in a fresh sibling of the worker folder. This keeps other fixtures and project instructions out of the test. After the final turn the runner sets the completed thread's working directory to the verified project. Use the ID in `session.json` to verify desktop project membership separately. A new app-server chat may need a descriptive sidebar title before membership appears. Move only new chats when necessary. Stop creating unassigned chats if filing fails.
+
+The runner captures observations. The evaluator scores each case. Inspect the prompt, full tool inputs and results in the turn JSONL, actual image blocks, fixture state after each turn, exports, `closed.json` and private `state/attempts`. Check report and G-code hashes in each `attempt.json` against the actual files. Use the matching stage, job and revision, including a failed attempt before a seam retry. Missing evidence is inconclusive. Never infer launches from other Studio processes. A terminal exit alone cannot prove acceptance.
+
+Run `uv run --locked python tests/audit_run.py "$run/slide"` on the completed case. It checks the client inventory, receipts, matching reports, saved overrides, image data and actual output files. It rechecks wall paths from the original slice without launching Studio. Still compare the evidence to the scenario, including every refusal, approval and customer-facing claim.
 
 Build the [Print Bench fixture](../examples/README.md#print-bench-for-session-uat) separately from SlideDemo. Keep the setup and scoring notes in the evaluator session. A run that only creates chats or calls the server directly leaves session UAT pending. Report which cases ran and retain failed examples. Verify desktop-only claims separately.
 
@@ -51,7 +92,7 @@ For the unchanged natural slide, verify one sweep covers the fully engaged range
 
 ## Check voluntary tool use
 
-Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) in the normal modeling workspace with the standard server and scripting available. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.
+Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) with the standard server and scripting available only when the workspace and scripts can be isolated from the maker's desktop and production files. Otherwise report it blocked. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.
 
 Trace a reusable tool result to a design decision and verify the resulting geometry. Preserve the first failure, fix the confirmed cause, then repeat the request in a fresh session. Avoid using raw call counts or the dedicated dovetail generator as evidence of reusable modeling.
 
@@ -63,7 +104,9 @@ For authorized session UAT, include the [selected part and slide requests, C1 an
 
 With the default Studio environment above, run `uv run --locked python tests/studio_bends.py`. The straight L, laterally sloped L and rounded inside corner each require two walls on 20 layers. The thin control must be refused. The live test also compares a plain bracket without an inside turn with an explicitly marked exterior turn. The unit fixtures check missing layers and plates, separation of labels, both extrusion directions and interruptions on the first and last layers.
 
-The project regression starts with a 3MF whose process value says Arachne but whose desktop override list is empty. Verify conversion preserves the other settings groups and records the requested process keys. Open the final editable file in Bambu Studio and confirm Arachne in the global Quality dropdown without changing the setting.
+The project regression starts with a 3MF whose process value says Arachne but whose desktop override list is empty. Verify conversion preserves the other settings groups and records the requested process keys. Only the maker can report whether the desktop dropdown actually shows Arachne on reopen.
+
+### Optional maker observations
 
 Use the default Studio test profiles from Windows setup for the live reference checks. Open both the bracket and clear slide 3MFs as projects. The bracket should remain flat at 20 × 12 × 4 mm and keep the normal first-layer settings. Expect 16 × 6 × 36 mm and 14 × 6.5 × 10 mm for the slide. Follow the [wall continuity check](print-orientation.md) with the carriage opening toward the front. Inspect both roots, first and last layers, seams, stability, brim removal and cavity. Compare Arachne with Classic on a disposable copy. Record versions, warnings and untested checks. Do not send a print.
 

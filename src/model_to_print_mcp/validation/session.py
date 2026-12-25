@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import threading
 from contextlib import asynccontextmanager, contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +13,9 @@ from uuid import uuid4
 
 from filelock import FileLock, Timeout
 
+from ..evidence import History, current
 from ..settings import setting, state_directory
+from ..slice_queue import cancelled, check_cancelled
 
 
 def require(condition, reason):
@@ -47,6 +50,7 @@ class Session:
         self.gate = asyncio.Lock()
         self.scene = None
         self.jobs = {}
+        self.evidence = History()
         # A recheck can replace a job, but cannot drop a requested review.
         self.review_parts = set()
         self.state = state_directory()
@@ -426,15 +430,20 @@ class Session:
                     build=build_axes.get(key),
                 )
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
+            if evidence := current.get():
+                evidence.oriented(sorted(batch.glob("*.stl")))
             # Studio runs in a worker. Keep all Lab calls on the owning event loop
             # under the existing session lock, including on a seam retry.
             loop = asyncio.get_running_loop()
 
             def before_slice():
+                check_cancelled()
                 check = self.recheck(job_id, checks, "before slicing")
                 asyncio.run_coroutine_threadsafe(check, loop).result()
 
             # A cancelled call must leave staging in place until Studio exits.
+            stop = threading.Event()
+            token = cancelled.set(stop)
             worker = asyncio.create_task(
                 asyncio.to_thread(
                     make_project,
@@ -449,8 +458,11 @@ class Session:
             try:
                 project = await asyncio.shield(worker)
             except asyncio.CancelledError:
+                stop.set()
                 await asyncio.gather(worker, return_exceptions=True)
                 raise
+            finally:
+                cancelled.reset(token)
             if project["status"] == "sliced":
                 # Blender remains interactive while Studio works. Include every
                 # tested obstacle, even those outside the exported batch.

@@ -9,6 +9,10 @@ Start from the requested result and the available input. For a live Blender mode
 
 Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
 
+Verify in the background by default. Do not request Computer Use, inspect the screen, change focus, use the clipboard, simulate input or open an application window unless the maker explicitly asks for desktop interaction. This includes looking up skills, troubleshooting and checking output. Read instructions through the host's skill reader. If they are unavailable, use tool descriptions and report any limitation. Use the connected Blender project for requested work, including unsaved edits. Never substitute a saved copy or a window that happens to be active.
+
+Use structured results first. For a requested view set `preview=true` on the relevant check or export. Failures can include a diagnostic image automatically. To look back, pass the returned `evidence.id` as `evidence_id` to `inspect_scene`. This retrieves a historical view only. Never repeat a check, edit or slice just to recover a picture. Images show projections or sampled paths. Report missing evidence and leave desktop-only findings unverified.
+
 For a manual test request, give the maker an editable, everyday prompt and a separate expected result. Keep setup outside the prompt. Let the maker open the chat, type the request and judge the outcome. Automated session UAT belongs in the development workflow. Treat an ordinary modeling request as work to perform, even when it resembles a test case.
 
 ## Establish the target
@@ -42,7 +46,7 @@ With Studio configured, `export_stl` runs a test slice. For a requested review, 
 
 Supply the passing job and a new folder name such as `bracket_01`, without a path. Returned paths are relative to the configured output root. Only link to a local file if you know its actual location.
 
-Lead with `studio_project.path` and instruct the maker to open the 3MF as a project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created and prepare an editable Arachne project using the available local workflow before claiming a Studio handoff. Never skip an obstacle, shorten the test or bypass a refused export.
+Lead with `studio_project.path` and tell the maker the 3MF is an editable project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created. Never skip an obstacle, shorten the test or bypass a refused export.
 
 ## Review the print pose
 
@@ -60,4 +64,4 @@ For critical locations, especially external turns, shallow turns and broad fille
 
 Use print XY in mm from the oriented object's minimum XY before plate arrangement. Trace the boundary in order with material on the indicated side. Place the end points about three nozzle diameters from the turn. Omit the height interval for the full part. Keep required marks on retries, adjusting them for geometry or orientation edits. If the server reports an interruption, identify the plate, part, layer and XY. Inspect that layer and revise the seam, section or pose. Confirm any automatic rear seam suits the design. An unverified critical bend blocks a print-ready claim.
 
-The configured server records desktop overrides and re-slices the editable copy. For other trusted unsliced Bambu projects or a later rewrite, run `python -m model_to_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Slice the final project and run `python -m model_to_print_mcp.validation.walls checked.3mf slice-folder` with the matching Studio output. Verify **Global → Quality → Wall generator** in the reopened desktop project when possible. A CLI pass leaves desktop settings unverified.
+The configured server records desktop overrides and re-slices the editable copy in the background. For other trusted unsliced Bambu projects or a later rewrite, run `python -m model_to_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. For an existing matching slice use `python -m model_to_print_mcp.validation.walls checked.3mf slice-folder`. Saved keys and CLI results leave the visible Studio dropdown unverified. Leave that observation to the maker unless they explicitly ask for desktop interaction.

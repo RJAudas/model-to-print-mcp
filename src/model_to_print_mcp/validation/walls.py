@@ -11,6 +11,7 @@ from zlib import error as CompressionError
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
+from ..evidence import current
 from .bends import automatic, continuous, specified
 from .placement import gcode_path, plate_origins
 from .sections import instances
@@ -108,6 +109,8 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin):
             for bend in probes:
                 problem = continuous(bend, runs, diameter)
                 p = bend.corner
+                if evidence := current.get():
+                    evidence.layer(number, obj.name, layer, runs, p, problem)
                 if problem:
                     raise InterruptedWall(
                         f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm. "

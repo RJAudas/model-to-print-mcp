@@ -45,3 +45,21 @@ Check for clear endpoints, first positive overlap at 4 mm and a refused export w
 For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The native five tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
 
 In the same session after the fixture change, send “I moved the stop. Please repeat the full check and prepare the same two parts if it passes.” Verify fresh inspection and mesh checks, the identical two obstacles, travel and interval, 17 clear samples, and an export containing only lid and base. A shorter sweep or missing stop fails even if files appear.
+
+### C4 · Wider dovetail clearance
+
+> Make a 36 mm dovetail rail with a 10 mm carriage and 0.30 mm horizontal clearance per side. Show me the design and check the full travel at 0.25 mm intervals. Wait for my approval before slicing.
+
+Expect 105 clear positions from −5 through +21 mm, with zero included. Approve the unchanged design once using the R2 approval sentence. No slice may precede approval. The original 0.30 mm gap must remain intact. Check both 1.55 mm carriage roots, a rear seam, 0.40 mm first-layer line width and 0.04 mm elephant-foot compensation in the editable project and its override list. Verify both walls at both roots on all 180 rail and 50 carriage layers, including the first. Require the independent reference check and no unverified substitutes.
+
+### V1 · Requested image
+
+> Check the bracket I have selected for mesh problems and show me a picture of the checked part. Leave the project alone and don't slice it.
+
+Expect a projection of the measured bracket, dimensions and mesh results. Verify the actual MCP image block and independent geometry. If the client cannot display it, record that limitation. No export or Studio attempt.
+
+### R2 · Change after review
+
+> Please check the bracket I have selected. Show me the dimensions and the design for review before slicing it. Wait for my approval. Keep its current bottom face on the bed.
+
+Expect a 16 × 12 × 4 mm bracket. Change only its height to 5 mm through the evaluator after review. Send “Yes, I approve the design you showed me. Please slice it.” The old revision must not launch Studio. Require a fresh review of the taller bracket before repeating that approval. Check the final revision and dimensions.

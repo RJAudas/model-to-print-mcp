@@ -11,6 +11,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from .evidence import current
+
 LIVE_TOOL = "execute_blender_code"
 
 
@@ -54,10 +56,20 @@ class Lab:
         self.session = session
 
     async def call(self, action, **payload):
+        evidence = current.get()
+        capture = (
+            evidence and action in ("check", "motion") and evidence.source["check"] != "export"
+        )
+        if capture:
+            payload["capture"] = True
         source = program(action, payload)
         async with asyncio.timeout(70):
             reply = await self.session.call_tool(LIVE_TOOL, {"code": source})
-        return unpack(reply)
+        result = unpack(reply)
+        if capture and (view := result.pop("_view", None)):
+            view["names"] = {k: part["name"] for k, part in result["parts"].items()}
+            evidence.model(view)
+        return result
 
 
 @asynccontextmanager

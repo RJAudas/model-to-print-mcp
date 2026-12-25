@@ -1,5 +1,9 @@
 # Windows setup
 
+For automated checks use the [background workers](testing.md#background-integration-checks). They load the pinned add-on in a disposable process and need no interactive profile. The desktop setup below is for connecting a maker's own project.
+
+On Windows, automated Studio jobs and background workers run at reduced priority on private, noninteractive desktops. The launcher never switches the visible desktop. The per-user queue under `~/.model-to-print-queue` allows one automated Studio job across server processes, including all its slice attempts. A queued job waits up to 80 seconds before the 100-second slicing budget begins. Use a client timeout of at least 240 seconds for these jobs. If background startup fails, inspect the local logs and leave the check blocked. Never retry through the user interface.
+
 Use a trusted, disposable project and a Blender test environment without sensitive data. The [Lab add-on](https://www.blender.org/lab/mcp-server/) runs Python in Blender. Only start its bridge for the time needed. Read [SECURITY.md](../SECURITY.md).
 
 ## 1. Prepare the two Python environments
