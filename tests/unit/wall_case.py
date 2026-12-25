@@ -39,7 +39,6 @@ def project(folder, plates=1, *, origins=None, count=4, studio=False):
                 "objects": [{"name": name, "id": 93, "bbox": box, "triangle_count": 12}],
             }
         )
-        (folder / f"plate_{i}.gcode").write_text(gcode(count=count) + f"\n; plate {i}")
     with ZipFile(path, "x") as z:
         z.writestr(
             "3D/3dmodel.model",
@@ -55,11 +54,16 @@ def project(folder, plates=1, *, origins=None, count=4, studio=False):
                     "filament_settings_id": ["PLA"],
                     "printer_settings_id": "Test",
                     "print_settings_id": "Test process",
+                    "layer_height": "0.2",
                     "seam_position": "aligned",
                 }
             ),
         )
-    (folder / "result.json").write_text(json.dumps({"return_code": 0, "sliced_plates": sliced}))
+    for plate in sliced:
+        i = plate["id"]
+        (folder / f"plate_{i}.gcode").write_text(gcode(count=count) + f"\n; plate {i}")
+    report = {"return_code": 0, "layer_height": 0.2, "sliced_plates": sliced}
+    (folder / "result.json").write_text(json.dumps(report))
     companion(path, studio=studio)
     return path
 

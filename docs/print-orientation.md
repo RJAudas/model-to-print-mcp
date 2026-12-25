@@ -33,6 +33,10 @@ Use `profile_axes` to require an end-face check on a known straight extrusion. I
 
 ## Automatic Studio project
 
+The server checks all three [resolved profiles](windows.md#3-configure-the-demo-project) before starting Studio. Each must be a named JSON object of the expected type with no remaining parent or include. If the process or filament declares a nonempty `compatible_printers` list, it must include the machine name. Use a positive layer height. The server checks the project’s saved profile IDs and layer height before reopening it.
+
+Each Studio invocation has a new private folder. A nonzero exit or rejected report stops that attempt. A successful report needs a finite positive layer height and exactly the expected plates and parts. The report, requested sliced 3MF and G-code for every plate must be present, nonempty and at least as recent as the start of the attempt. Missing batch evidence takes precedence over diagnosing an individual bend.
+
 With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses one filament and the local machine and process profiles. Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
 
 Every generated project disables first-layer and top single-wall shortcuts. The reference pair uses additional first-layer calibration only with the matching P3C 0.4 mm, PLA Basic, textured PEI and 0.20 mm Standard profiles. Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
@@ -83,6 +87,8 @@ uv run python -m model_to_print_mcp.validation.walls checked.3mf $out
 
 The command finds the sliced 3MF automatically. Multiple plates require exactly one archive that matches every plate, the positioned model and the external G-code byte for byte. If the evidence is missing or ambiguous, rerun Studio into a fresh folder. Do not edit the report. A single plate without a sliced archive can pass only if independent measurements confirm zero shift on both axes. Configured MCP exports always create a private sliced archive for each verification attempt.
 
+The offline wall check rejects evidence older than the editable project. The reference checker below only receives the slice folder. Neither command can establish when an external Studio process ran or distinguish a complete older run of an unchanged project. Use a new empty folder for each run and check the process exit before starting either command.
+
 The optional `--bends marks.json` file uses the same format keyed by Studio object names. This standalone command checks paths only. Verify Arachne and the saved overrides separately. The original reference checker below remains a second independent test for the exact coupon.
 
 ## Apply the defaults to a project copy
@@ -120,7 +126,9 @@ This example moves seams to the back, disables single-wall first and top layers,
 After setting up the project, slice a trusted copy into a fresh directory. Use the CLI output folder containing `result.json` and `plate_1.gcode`.
 
 ```powershell
+$out = (New-Item -ItemType Directory -Path ./fresh-coupon).FullName
 & $studio --orient 0 --arrange 0 --slice 0 --outputdir $out $project
+if ($LASTEXITCODE -ne 0) { throw "Studio could not slice the reference project." }
 uv run python examples/check_dovetail_slice.py $out
 ```
 

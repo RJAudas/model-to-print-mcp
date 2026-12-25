@@ -5,13 +5,16 @@ import json
 import math
 from pathlib import Path
 from typing import Annotated, Literal
-from zipfile import ZipFile
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
+from zlib import error as CompressionError
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
 from .bends import automatic, continuous, specified
 from .placement import gcode_path, plate_origins
 from .sections import instances
+from .slice import read_report, require_output
 from .toolpaths import layers
 
 Point = tuple[FiniteFloat, FiniteFloat]
@@ -137,12 +140,22 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin):
     return list(stats.values())
 
 
-def verify_walls(project, folder, marks=None, *, require_archive=False, validate=None):
+def verify_walls(
+    project,
+    folder,
+    marks=None,
+    *,
+    require_archive=False,
+    validate=None,
+    since=None,
+    archive_path=None,
+):
     """Use actual oriented mesh sections to define targets independently of G-code."""
     marks = marks or {}
-    result = json.loads((folder / "result.json").read_text(encoding="utf8"))
-    if result["return_code"]:
-        raise ValueError("Missing successful Studio slice.")
+    result = read_report(folder, since or 0)
+    if since is None:
+        since = project.stat().st_mtime_ns
+        require_output(folder / "result.json", "Studio report", since)
     reports = []
     with ZipFile(project) as archive:
         settings = json.loads(archive.read("Metadata/project_settings.config"))
@@ -151,7 +164,7 @@ def verify_walls(project, folder, marks=None, *, require_archive=False, validate
             raise ValueError("Use a single known nozzle diameter for bend checks.")
         # Finish placement across the batch before InterruptedWall can trigger a retry.
         placements = plate_origins(
-            archive, folder, result.get("sliced_plates"), require_archive, validate
+            archive, folder, result["sliced_plates"], require_archive, validate, since, archive_path
         )
         for plate, origin in placements:
             with gcode_path(folder, plate).open(encoding="utf8") as fp:
@@ -176,7 +189,19 @@ def main():
             else {}
         )
         print(json.dumps(verify_walls(args.project, args.slice_folder, marks), indent=2))
-    except (OSError, ValueError, KeyError) as exc:
+    except (
+        OSError,
+        LookupError,
+        BadZipFile,
+        ParseError,
+        TypeError,
+        ArithmeticError,
+        RuntimeError,
+        CompressionError,
+        EOFError,
+    ):
+        parser.exit(1, "Wall verification failed. Cannot read the project or slice.\n")
+    except ValueError as exc:
         parser.exit(1, f"Wall verification failed. {exc}\n")
 
 
