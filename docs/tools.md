@@ -6,6 +6,8 @@ All distances are millimeters. Use a saved file, a metric scene with scale lengt
 
 ## Inspect and generate
 
+Verification runs in the background. Use Computer Use or open windows only for an explicit maker request. Keep the connected live project for ordinary requests. Test workers use their own background instances. A busy live Blender operation can still occupy that instance briefly.
+
 - `inspect_scene()` reads the active target, file, scene, mode, scale, Blender version, object IDs, names, selection and world dimensions. It works before editing prerequisites are met. It does not save anything. Use `objects[].dimensions_mm` for the evaluated mesh extents along world X, Y and Z. A null value means the dimensions are unavailable. These extents do not measure gaps between surfaces.
 - `create_dovetail_slide(target_id, rail_mm=36, carriage_mm=10, gap_mm=0.25, collection="Dovetail")` requires a fresh collection name. Use 1–40 ASCII letters, digits, underscores or hyphens, starting with a letter or digit. Use a 1 mm or longer carriage, a rail at least 5 mm longer and at most 1,000 mm, and a horizontal gap per side of 0.01–1 mm. The return value includes `rail_id`, `carriage_id`, measured parts, gap and recovery filename.
 
@@ -59,6 +61,16 @@ If Studio refuses a slice, report the step (`draft`, `reopen` or `rear`) and the
 Use [`wall_bends`](print-orientation.md#verify-load-bearing-bends) to add 1–64 required turns per object ID. These marks supplement the automatic checks and require Studio. `studio_project.wall_bends` lists reports per object and plate. The same report appears in `files[].orientation.wall_continuity`. A qualifying pair of continuous paths is required at each detected or marked turn on each affected layer. `seam_adjusted` indicates that a fresh copy with a rear seam passed after the original seam failed. Check `seam_position` against the intended finish. No Blender edit is retried.
 
 ## Recovering a job
+
+### Inspect the original check
+
+Set `preview=true` on `check_mesh`, `sample_linear_motion` or `export_stl` to receive PNGs alongside the usual structured result. A failed check automatically includes available images. The first failed layer and a successful rear seam retry have separate labels. A projection shows the measured mesh, a sampled position or individual print poses. The layer diagram shows the inner and outer wall paths of a sampled bend. It does not certify other layers or depict the desktop.
+
+For a later image, call `inspect_scene(evidence_id=...)` using the returned `evidence.id`. This returns a historical record and leaves the current scene, job and approval untouched. Calling `inspect_scene()` without the ID still inspects the live project. Never repeat a write or check to get an image. For clients that hide failed tool results, use the evidence ID in the error when available.
+
+The last eight records with visual data remain in the current server session. Views are bounded to 12,000 combined vertices and triangles for the mesh, 6,000 triangles for print poses, and 24,000 path points per retained layer. At most six print parts appear in a single projection. Yellow lines on a red invalid mesh mark edges where the triangulation has fewer or more than two incident faces. A failed launch may have no paths. Use the structured verdict if a snapshot is absent, expired or too complex to render.
+
+### Retry after a change
 
 The private journal remembers motion requirements per saved file and scene. Even after reconnecting, repeat the original motion with the original participants, axis, both travel extents and step. Existing one-way entries have zero reverse travel. A failed sweep or a mismatch with the journal invalidates the previous pass. Schema errors such as a negative `reverse_mm` leave the job untouched because the request never reaches it. Resolve errors and complete the required check before requesting approval. To inspect a changed design, start from `inspect_scene` and rerun all checks. A prior pass is never restored from disk. If parts cannot be matched, keep the job blocked.
 

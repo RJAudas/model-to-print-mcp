@@ -8,8 +8,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
-from .process import SETTINGS, _settings, prepare, prepare_project
+from .evidence import current
+from .process import SETTINGS, Coupon, _settings, prepare, prepare_project
 from .settings import setting
+from .slice_queue import slot
 from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
 from .validation.coupon import check
 from .validation.placement import check_member, checking, gcode_path, preflight
@@ -17,24 +19,52 @@ from .validation.slice import SliceError, read_report, require_output
 from .validation.walls import InterruptedWall, verify_walls
 
 
-def reference_pair(records, parts):
-    """Reserve the calibrated first layer and fixed G-code probes for the demo."""
+def reference_coupon(records, parts, inputs):
+    """Choose a calibration from measured sections and a matching printer setup."""
     if len(records) != 2:
-        return False
-    expected = {"rail": ([16, 6, 36], [6]), "carriage": ([14, 6.5, 10], [1.625, 1.625])}
+        return None
+    profile = inputs["process"]
+    if not (
+        profile["name"] == "0.20mm Standard @BBL P3C"
+        and profile.get("curr_bed_type") == "Textured PEI Plate"
+        and inputs["machine"]["name"] == "Bambu Lab P3C 0.4 nozzle"
+        and inputs["machine"].get("nozzle_diameter") == ["0.4"]
+        and inputs["filament"]["name"] == "Bambu PLA Basic @BBL P3C"
+    ):
+        return None
+    slide = parts[records[0]["id"]]["slide"]
+    sections = {}
     for item in records:
         part = parts[item["id"]]
-        if not part["slide"] or part["role"] not in expected:
-            return False
-        dims, widths = expected.pop(part["role"])
         pose = item["orientation"]
         if (
-            item["dimensions_mm"] != dims
+            not slide
+            or part["slide"] != slide
+            or item["triangles"] != 28
             or pose["build_axis"] != "X"
-            or pose["shoulders"][0]["root_widths_mm"] != widths
+            or pose["section_rise_axis"] != "Y"
+            or len(pose["shoulders"]) != 1
         ):
-            return False
-    return True
+            return None
+        shoulder = pose["shoulders"][0]
+        sections[part["role"]] = (
+            *item["dimensions_mm"],
+            pose["end_face_mm2"],
+            shoulder["at_mm"],
+            *shoulder["root_widths_mm"],
+        )
+
+    def matches(role, expected):
+        measured = sections.get(role, ())
+        # STL vertices are float32. Allow rounding at the 2.3 and 8.8 mm faces.
+        return len(measured) == len(expected) and math.dist(measured, expected) <= 1e-5
+
+    if matches("rail", (16, 6, 36, 64, 2, 6)):
+        if matches("carriage", (14, 6.5, 10, 56, 4, 1.625, 1.625)):
+            return Coupon.GAP_025
+        if matches("carriage", (14, 6.5, 10, 55.4, 4, 1.55, 1.55)):
+            return Coupon.GAP_030
+    return None
 
 
 def editable(source, target):
@@ -112,6 +142,13 @@ def prepare_copy(work, source, inputs, reference, rear_seam):
 
 
 def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice=None):
+    if setting("STUDIO") and setting("PROFILES"):
+        with slot():
+            return _project(batch, folder, records, parts, wall_bends, before_slice)
+    return _project(batch, folder, records, parts, wall_bends, before_slice)
+
+
+def _project(batch, folder, records, parts, wall_bends, before_slice):
     """Only the operator's trusted configuration can select the executable or presets."""
     for item in records:
         pose = item["orientation"]
@@ -141,13 +178,7 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         raise SliceError("Could not create a fresh Studio workspace.") from None
     inputs = load_profiles(presets, work)
     profile = inputs["process"]
-    reference = (
-        reference_pair(records, parts)
-        and profile["name"] == "0.20mm Standard @BBL P3C"
-        and profile.get("curr_bed_type") == "Textured PEI Plate"
-        and inputs["machine"]["name"] == "Bambu Lab P3C 0.4 nozzle"
-        and inputs["filament"]["name"] == "Bambu PLA Basic @BBL P3C"
-    )
+    reference = reference_coupon(records, parts, inputs)
     resolved = work / "process.json"
     try:
         resolved.write_text(json.dumps(prepare(profile, coupon=reference)), encoding="utf8")
@@ -201,6 +232,8 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         candidate, settings = prepare_copy(work, source, inputs, reference, False)
 
     def inspect_copy(name, candidate, settings):
+        if evidence := current.get():
+            evidence.stage = name
         if before_slice is not None:
             before_slice()
         with attempt(work, name, records) as (test, since):
@@ -221,7 +254,7 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
                 since=since,
                 validate=lambda plates: validate_slice(test, records, plates),
             )
-            if reference and check(test, since=since):
+            if reference and check(test, since=since, coupon=reference):
                 raise SliceError("A reference dovetail bend lost a continuous wall.")
             by_name = {report["part"]: report for report in reports}
             for item in records:
@@ -259,5 +292,8 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         "wall_bends": reports,
         "seam_adjusted": adjusted,
         "seam_position": settings.get("seam_position"),
-        "reference_cross_check": reference,
+        "reference_cross_check": reference is not None,
+        "reference_gap_mm": reference.value if reference else None,
+        "initial_layer_line_width": settings.get("initial_layer_line_width"),
+        "elefant_foot_compensation": settings.get("elefant_foot_compensation"),
     }

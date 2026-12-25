@@ -3,7 +3,13 @@ name = "model-to-print-mcp"
 version = "0.1.0"
 description = "Local MCP tools for modeling, motion checks, print orientation and sliced wall verification"
 requires-python = ">=3.12"
-dependencies = ["mcp>=1.20,<2", "pydantic>=2.10,<3", "filelock>=3.16,<4"]
+dependencies = [
+    "mcp>=1.20,<2",
+    "pydantic>=2.10,<3",
+    "filelock>=3.16,<4",
+    "pillow>=11",
+    "pywin32>=306 ; sys_platform == 'win32'",
+]
 
 [project.scripts]
 model-to-print-mcp = "model_to_print_mcp.server:main"

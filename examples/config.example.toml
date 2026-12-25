@@ -4,7 +4,7 @@
 command = 'C:\demo\model-to-print-mcp\.venv\Scripts\model-to-print-mcp.exe'
 enabled_tools = ["inspect_scene", "create_dovetail_slide", "check_mesh", "sample_linear_motion", "export_stl"]
 startup_timeout_sec = 30
-tool_timeout_sec = 210
+tool_timeout_sec = 240
 
 [mcp_servers.model_to_print.env]
 BLENDER_LAB_EXE = 'C:\demo\labenv\Scripts\blender-mcp.exe'

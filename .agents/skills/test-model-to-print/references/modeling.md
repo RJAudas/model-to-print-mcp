@@ -2,6 +2,8 @@
 
 ## Match the starting conditions
 
+Run this comparison only where scripting can stay available without giving the client access to the maker's desktop or production files. Otherwise mark the comparison blocked. A shell-disabled Print Bench run cannot establish voluntary tool choice. Keep desktop checks separate.
+
 Follow the [session rules](../SKILL.md) in a disposable copy of the ordinary modeling workspace. Keep this guide outside the client. Send **one quoted request** per authorized fresh session. Run the natural request and its controlled regression independently, each in all three configurations.
 
 | Configuration | Exposed modeling server | Maker skill |

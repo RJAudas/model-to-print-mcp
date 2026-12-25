@@ -14,7 +14,11 @@ Describe the intended use, anything the part must fit and any constraints you al
 
 > Can you make a small dovetail slide I can print? I want the carriage to move freely by hand. Show me the design and check the travel before we slice it.
 
-Expect the agent to identify the Blender instance, file, scene and revision, explain the dimensions and clearance, and show the travel results and remaining risks. With that review request, the agent should pause before slicing. If the checked design changes, review the new revision before approving it. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF. Open the **3MF as a project** in Bambu Studio, review the settings and slice it to inspect the paths in Preview.
+Expect the agent to identify the Blender instance, file, scene and revision, explain the dimensions and clearance, and show the travel results and remaining risks. With that review request, the agent should pause before slicing. If the checked design changes, review the new revision before approving it. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF.
+
+**Background verification is the default.** Ask for a [picture of the checked geometry or wall paths](docs/tools.md#inspect-the-original-check) without bringing Blender or Studio forward. Failed checks include available diagnostic images. You can inspect the actual settings yourself by opening the **3MF as a project** in Studio. Desktop interaction by an agent requires an explicit request.
+
+[Automated tests](docs/testing.md#background-integration-checks) use disposable background Blender instances. Multiple tests can run together while automated Studio jobs queue. Your own application windows stay outside the test workflow.
 
 If a check fails, the useful answer is specific. For example, “The carriage clears the rail through the sampled travel, but the first layer loses an outer wall at the bend.” That tells you where to investigate while keeping the requested fit intact.
 

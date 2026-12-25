@@ -4,6 +4,7 @@ import os
 import shutil
 import struct
 import subprocess
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -493,6 +494,41 @@ def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
     monkeypatch.setattr("model_to_print_mcp.studio.make_project", failed)
     with pytest.raises(ValueError, match="Slice failed"):
         run(service.export(job(service), "failed"))
+    assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize("action", ["edit", "cancel"])
+def test_queued_export_is_never_launched_after_change_or_cancel(
+    service, tmp_path, monkeypatch, two_plate_studio, action
+):
+    from model_to_print_mcp.slice_queue import slot
+
+    queue = tmp_path / "queue"
+    monkeypatch.setattr("model_to_print_mcp.studio.slot", partial(slot, root=queue))
+    monkeypatch.setattr("model_to_print_mcp.studio.run", lambda *_: pytest.fail("Studio launched"))
+    key = job(service)
+
+    async def exercise():
+        async with asyncio.timeout(5):
+            with slot(root=queue):
+                task = asyncio.create_task(service.export(key, "queued"))
+                while len(list(queue.glob("*.ticket"))) < 2:
+                    if task.done():
+                        await task
+                        pytest.fail("Job did not queue")
+                    await asyncio.sleep(0.01)
+                if action == "cancel":
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                else:
+                    service.lab.parts["1"]["fingerprint"] = "new revision"
+            if action == "edit":
+                with pytest.raises(ValueError, match="changed before slicing"):
+                    await task
+
+    run(exercise())
+    assert not list(queue.glob("*.ticket"))
     assert not list((tmp_path / "out").iterdir())
 
 

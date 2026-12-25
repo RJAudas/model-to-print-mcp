@@ -8,6 +8,7 @@ from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
 
+from ..process import Coupon
 from .slice import SliceError, read_report, require_output
 
 # Coordinates from the demo section, relative to the middle of the lower edge.
@@ -90,7 +91,7 @@ def crosses_bend(points, cuts):
     return any(abs(a - b) <= 4.5 for a in hits[0] for b in hits[1])
 
 
-def check(folder, *, since=0):
+def check(folder, *, since=0, coupon=Coupon.GAP_025):
     result = read_report(folder, since)
     plates = result["sliced_plates"]
     if len(plates) != 1 or not isinstance(plates[0], dict) or str(plates[0].get("id")) != "1":
@@ -110,12 +111,12 @@ def check(folder, *, since=0):
         # no project timestamp or managed launch boundary in the offline CLI.
         require_output(folder / "result.json", "reference plate report", written)
     try:
-        return check_paths(folder, plate)
+        return check_paths(folder, plate, coupon)
     except (OSError, LookupError, TypeError, ArithmeticError, UnicodeError):
         raise SliceError("Incomplete reference plate data.") from None
 
 
-def check_paths(folder, plate):
+def check_paths(folder, plate, coupon):
     if any(k.startswith("Support") and v for k, v in plate["feature_type_times"].items()):
         raise ValueError("Unexpected support paths on the reference plate.")
     boxes = sorted((o["bbox"] for o in plate["objects"]), key=lambda b: b["height"])
@@ -131,6 +132,10 @@ def check_paths(folder, plate):
         ):
             raise ValueError("Expected full-size, upright, unrotated demo meshes on the bed.")
         parts[role] = (box["x"] + xyz[0] / 2, box["y"], round(xyz[2] / 0.2))
+    # In the print pose the cavity moves out 1.5 times the gap change
+    # (horizontal offset plus the vertical shift on a 1:2 flank).
+    # Translate the carriage cuts without widening either probe.
+    shift = 1.5 * (coupon.value - Coupon.GAP_025.value)
     hits = defaultdict(set)
     with (folder / "plate_1.gcode").open(encoding="utf8") as stream:
         for layer, wall, run in wall_runs(stream):
@@ -138,7 +143,8 @@ def check_paths(folder, plate):
                 if not 1 <= layer <= count:
                     continue
                 for side, sign in (("left", -1), ("right", 1)):
-                    local = [((x - cx) * sign, y - y0) for x, y in run]
+                    offset = shift if role == "carriage" else 0
+                    local = [((x - cx) * sign - offset, y - y0) for x, y in run]
                     if crosses_bend(local, CUTS[role]):
                         hits[role, side, wall].add(layer)
     missing = {}
@@ -156,8 +162,10 @@ def main():
     parser.add_argument(
         "folder", type=Path, help="Trusted CLI folder with result.json and plate_1.gcode"
     )
+    parser.add_argument("--gap-mm", type=float, choices=[c.value for c in Coupon], default=0.25)
+    args = parser.parse_args()
     try:
-        missing = check(parser.parse_args().folder)
+        missing = check(args.folder, coupon=Coupon(args.gap_mm))
     except ValueError as exc:
         parser.exit(1, f"Reference check failed. {exc}\n")
     if missing:

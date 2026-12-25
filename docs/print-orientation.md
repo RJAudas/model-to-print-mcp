@@ -1,5 +1,7 @@
 # Print orientation and wall continuity
 
+Use the connected Blender project, saved settings and matched slice data for background checks. All references to opening projects, the dropdown or Preview below are optional maker observations. Leave these pending during automation. Agents can [retrieve images of the recorded checks](tools.md#inspect-the-original-check) without interacting with the desktop.
+
 ## Every exported part
 
 The server compares both ends of X, Y and Z on each evaluated mesh. It reports the projected area of steep overhangs, contact within 0.001 mm of the bed and the weakest measured transition at up to four prominent horizontal ledges per axis. At each ledge it estimates how much solid section continues across that plane, relative to the larger adjacent section. Flipping the part can change its overhangs without improving that connection.
@@ -39,7 +41,18 @@ Each Studio invocation has a new private folder. A nonzero exit or rejected repo
 
 With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses one filament and the local machine and process profiles. Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
 
-Every generated project disables first-layer and top single-wall shortcuts. The reference pair uses additional first-layer calibration only with the matching P3C 0.4 mm, PLA Basic, textured PEI and 0.20 mm Standard profiles. Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
+Every generated project disables first-layer and top single-wall shortcuts. The server calibrates the first layer only for the matching 36 mm rail and 10 mm carriage on the P3C 0.4 mm nozzle, PLA Basic, textured PEI and 0.20 mm Standard setup. Both calibrated sections use a rear seam and 0.40 mm first-layer lines.
+
+| Horizontal gap per side | Width at each carriage root | Elephant-foot compensation |
+|---|---|---|
+| 0.25 mm | 1.625 mm | 0.08 mm |
+| 0.30 mm | 1.550 mm | 0.04 mm |
+
+Increasing the nominal gap widens the cavity. The 0.30 mm section lost the inner wall at both roots on layer one with the normal first-layer settings and with the 0.25 mm calibration. Reducing compensation to 0.04 mm kept the first-layer paths continuous in the test slice. The modeled clearance stays unchanged. Check first-layer flare and entry fit on a physical sample.
+
+The server verifies each project against its measured sections and checks the reference cuts separately. For the 0.30 mm section the carriage cuts shift 0.075 mm outward on each side. Use `--gap-mm 0.30` with the offline reference checker for that variant. The standalone process helper's `--coupon` option still targets the original 0.25 mm example.
+
+Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
 
 ## Verify load-bearing bends
 
@@ -68,7 +81,7 @@ The sliced 3MF supplies a local first-layer footprint for each object. Even a fo
 
 Very short parts, uneven brims, missing labels or shapes without suitable straight walls can leave continuity **unverified**. The first affected plate and part block the whole batch without a seam retry.
 
-On a confirmed continuity failure the MCP can move the seam to the back once on a private candidate, then rerun the entire slice and checks with fresh evidence. A remaining failure withholds the batch and identifies the object, plate, layer, height and plate XY. Inspect that spot in Preview. Check the seam, the amount of material at the root and the build direction. No automatic change to part dimensions or installed presets occurs.
+On a confirmed continuity failure the MCP can move the seam to the back once on a private candidate, then rerun the entire slice and checks with fresh evidence. A remaining failure withholds the batch and identifies the object, plate, layer, height and plate XY. Use the marked wall diagram when available. Check the seam, the amount of material at the root and the build direction. No automatic change to part dimensions or installed presets occurs.
 
 Read `orientation.wall_continuity` on every file. Counts are bend and layer pairs. `locations` shows up to 16 plate coordinates with the first and last layers seen. `locations_truncated` means the report was shortened. `verified` applies to the tested bends. `no_bends_detected` and a missing Studio configuration give no evidence of wall continuity. A physical trial is still needed to establish strength.
 

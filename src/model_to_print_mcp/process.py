@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import xml.etree.ElementTree as ET
+from enum import Enum
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -16,7 +17,15 @@ PRINT_DEFAULTS = {
     "enable_prime_tower": "1",
 }
 
-# Only for the supplied full-size coupon, 0.4 mm nozzle and 0.20 mm layers.
+
+class Coupon(Enum):
+    """Horizontal clearance per side on the calibrated full-size slides."""
+
+    GAP_025 = 0.25
+    GAP_030 = 0.30
+
+
+# Only for the supplied full-size coupons, 0.4 mm nozzle and 0.20 mm layers.
 # The jaws open toward -Y so a rear seam lands on the solid back.
 COUPON = {
     "seam_position": "back",
@@ -29,9 +38,16 @@ def _settings(profile, coupon):
     settings = PRINT_DEFAULTS.copy()
     settings["wall_loops"] = str(max(int(profile.get("wall_loops", 2)), 2))
     if coupon:
+        if coupon is not True and not isinstance(coupon, Coupon):
+            raise ValueError("Unknown reference coupon.")
         if float(profile["layer_height"]) != 0.2:
             raise ValueError("Use the 0.20 mm process for the reference coupon.")
         settings.update(COUPON)
+        # The 0.30 mm cavity leaves 1.55 mm at each root. Compensating
+        # 0.08 mm splits both inner runs there. Keep the legacy True/CLI
+        # option on the original 0.25 mm calibration.
+        if coupon is Coupon.GAP_030:
+            settings["elefant_foot_compensation"] = "0.04"
     return settings
 
 

@@ -7,6 +7,7 @@ import sys
 import pytest
 from wall_case import project
 
+from model_to_print_mcp.process import Coupon
 from model_to_print_mcp.validation import coupon, walls
 
 
@@ -111,6 +112,16 @@ def test_full_coupon_and_plate_coverage(tmp_path):
         (tmp_path / "result.json").write_text(json.dumps(data))
         if plates == [plate]:
             assert coupon.check(tmp_path) == {}
+            assert coupon.check(tmp_path, coupon=Coupon.GAP_030) == {}
+            # On the sloped flank the 0.30 mm probe starts at X = 4.925.
+            # A path at 4.9 reaches the old cut but misses the new one.
+            gcode = tmp_path / "plate_1.gcode"
+            path = gcode.read_text()
+            gcode.write_text(path.replace("X5.2 Y2.8", "X4.9 Y2.8", 1))
+            assert coupon.check_paths(tmp_path, plate, Coupon.GAP_025) == {}
+            assert coupon.check_paths(tmp_path, plate, Coupon.GAP_030) == {
+                "carriage right Inner wall": [1]
+            }
             os.utime(tmp_path / "result.json", (100000, 100000))
             with pytest.raises(ValueError, match="stale"):
                 coupon.check(tmp_path)

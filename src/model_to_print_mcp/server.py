@@ -2,13 +2,16 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.types import CallToolResult
 from pydantic import Field, StringConstraints
 
+from .evidence import respond
 from .lab import connect
 from .validation.session import Session
 from .validation.walls import Bends
 
 Part = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
+Result = Annotated[CallToolResult, dict[str, object]]
 Parts = Annotated[list[Part], Field(min_length=1, max_length=32)]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 Axis = Literal["X", "Y", "Z"]
@@ -25,6 +28,10 @@ mcp = FastMCP(
     "model-to-print-mcp",
     lifespan=lifespan,
     instructions=(
+        "Verify in the background. Do not use Computer Use, open or focus windows, "
+        "or interact with the desktop unless the maker explicitly requests it. "
+        "Use the connected project, saved settings, toolpath reports and MCP previews. "
+        "Leave desktop-only observations unverified. Retrieve evidence without repeating a check. "
         "Inspect the intended live Blender project before modeling. Reuse its measured "
         "dimensions, solid checks and straight motion samples when they inform a design. "
         "The only geometry generator is a dovetail slide. There is no rotational or "
@@ -43,7 +50,7 @@ def session(ctx):
 
 
 @mcp.tool()
-async def inspect_scene(ctx: Context) -> dict[str, object]:
+async def inspect_scene(ctx: Context, evidence_id: ID | None = None) -> Result:
     """Read the active Blender file, scene, units, selection and object IDs without editing.
 
     Use objects[].dimensions_mm for evaluated mesh extents along world X, Y and Z,
@@ -51,16 +58,24 @@ async def inspect_scene(ctx: Context) -> dict[str, object]:
     dimensions, not internal gaps. Match the file and scene before using target_id.
     Inspection works before saving. Other tools require a saved metric project in
     Object Mode at scale 0.001 (one Blender unit per mm).
+    With evidence_id, instead return the recorded preview for that evidence.id in this
+    session. This historical view never inspects, edits, rechecks or approves a project.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.inspect()
+        if evidence_id is not None:
+            return service.evidence.find(evidence_id)
+        return respond(await service.inspect())
 
 
 @mcp.tool()
 async def check_mesh(
-    ctx: Context, target_id: ID, part_ids: Parts, review_required: bool = False
-) -> dict[str, object]:
+    ctx: Context,
+    target_id: ID,
+    part_ids: Parts,
+    review_required: bool = False,
+    preview: bool = False,
+) -> Result:
     """Check evaluated Blender meshes for closed solids, winding and volume.
 
     Use IDs from inspect_scene or creation. Check the parts intended for export
@@ -69,10 +84,16 @@ async def check_mesh(
     Set review_required=true when the maker requests review before slicing.
     Show the latest review (Blender PID, file, scene, revision) and checked design
     after all required checks. Wait for the maker to approve that revision.
+    Set preview for a mesh projection. Failures include it when available.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.check(target_id, part_ids, review_required=review_required)
+        return await service.evidence.check(
+            service,
+            "mesh",
+            service.check(target_id, part_ids, review_required=review_required),
+            preview,
+        )
 
 
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
@@ -127,7 +148,8 @@ async def sample_linear_motion(
     travel_mm: Distance = 16,
     step_mm: Distance = 1,
     reverse_mm: Annotated[float, Field(ge=0, le=10000, allow_inf_nan=False)] = 0,
-) -> dict[str, object]:
+    preview: bool = False,
+) -> Result:
     """Test straight travel for a mesh job using a signed world axis and mm.
 
     Use ONE call for both directions. Sample from -reverse_mm through the current
@@ -144,17 +166,24 @@ async def sample_linear_motion(
     A failed sweep or journal mismatch invalidates the pass. Resolve errors before
     review. Each pass replaces the review revision. If review was requested,
     present only the final passing revision and use it directly after approval.
+    Set preview for the tested position. A blocked sweep shows the first overlap.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.sample(
+        return await service.evidence.check(
+            service,
+            "motion",
+            service.sample(
+                job_id,
+                moving=moving,
+                fixed=fixed,
+                axis=axis,
+                travel_mm=travel_mm,
+                step_mm=step_mm,
+                reverse_mm=reverse_mm,
+            ),
+            preview,
             job_id,
-            moving=moving,
-            fixed=fixed,
-            axis=axis,
-            travel_mm=travel_mm,
-            step_mm=step_mm,
-            reverse_mm=reverse_mm,
         )
 
 
@@ -171,7 +200,8 @@ async def export_stl(
     build_axes: dict[Part, Direction] | None = None,
     wall_bends: dict[Part, Bends] | None = None,
     approved_revision: ID | None = None,
-) -> dict[str, object]:
+    preview: bool = False,
+) -> Result:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
     approval when review is requested. Pass only the maker-approved review.revision
@@ -186,18 +216,27 @@ async def export_stl(
     accepts a negative direction. A required profile takes precedence over a pose.
     Studio checks inside bends layer by layer. Add wall_bends by ID for critical
     turns, using before, corner, after in print XY from the part's lower bounds,
-    material_side (left or right) and optional z_range_mm. Open the 3MF as a project.
+    material_side (left or right) and optional z_range_mm. Return the 3MF for the
+    maker. Stored overrides and CLI slices do not verify desktop settings. Set
+    preview for print pose and sampled wall diagrams. Use inspect_scene with the
+    returned evidence.id for later previews, never repeat an export to get an image.
     """
     service = session(ctx)
     async with service.serial():
-        return await service.export(
+        return await service.evidence.check(
+            service,
+            "export",
+            service.export(
+                job_id,
+                folder,
+                profile_axes,
+                load_axes,
+                build_axes,
+                wall_bends,
+                approved_revision=approved_revision,
+            ),
+            preview,
             job_id,
-            folder,
-            profile_axes,
-            load_axes,
-            build_axes,
-            wall_bends,
-            approved_revision=approved_revision,
         )
 
 
