@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from wall_case import companion, gcode, project
 
 from model_to_print_mcp.lab import program, unpack, validate_schema
@@ -54,8 +55,18 @@ def test_discovery_explains_reusable_results_and_export_destination():
     assert "screw motion" in mcp.instructions
     assert "dimensions_mm" in tools["inspect_scene"].description
     assert "job_id" in tools["check_mesh"].description
+    assert "review_required" in tools["check_mesh"].description
+    assert tools["check_mesh"].inputSchema["properties"]["review_required"]["default"] is False
     assert "first_blocked_mm" in tools["sample_linear_motion"].description
+    assert "revision" in tools["sample_linear_motion"].description
+    assert "full_travel" in tools["create_dovetail_slide"].description
+    motion = tools["sample_linear_motion"]
+    assert "reverse_mm" in motion.description
+    reverse = motion.inputSchema["properties"]["reverse_mm"]
+    assert reverse["default"] == reverse["minimum"] == 0 and reverse["maximum"] == 10000
     export = tools["export_stl"]
+    assert "approved_revision" in export.inputSchema["properties"]
+    assert "approved_revision" in export.description
     assert "slic" in export.description.lower()
     assert "unchecked" in export.description.lower()
     folder = export.inputSchema["properties"]["folder"]
@@ -173,6 +184,82 @@ def sample(s, key, fixed=("2", "3"), distance=2):
     )
 
 
+def test_approval_tracks_latest_sweep_including_nonexported_stop(service, tmp_path):
+    service.lab.fail_motion = False
+    checked = run(service.check("test", ["1", "2"], review_required=True))
+    key = checked["job_id"]
+    first = sample(service, key)
+    old = first["review"]
+    assert old == {
+        "target_id": "test",
+        "pid": 1,
+        "file": "fixture.blend",
+        "scene": "Example",
+        "export_ids": ["1", "2"],
+        "review_required": True,
+        "revision": old["revision"],
+    }
+    assert old["revision"] != checked["review"]["revision"]
+    service.lab.parts["3"]["fingerprint"] = "moved"
+    latest = sample(service, key)
+    assert latest["passed"] and latest["job_id"] == key
+    assert latest["review"]["revision"] != old["revision"]
+    for approval in (None, old["revision"], checked["review"]["revision"]):
+        with pytest.raises(ValueError, match="review"):
+            run(service.export(key, "stale", approved_revision=approval))
+    assert "stage" not in service.lab.calls
+    assert not (tmp_path / "out/stale").exists()
+    result = run(service.export(key, "fresh", approved_revision=latest["review"]["revision"]))
+    assert result["review"] == latest["review"]
+    assert result["studio_project"]["status"] == "unconfigured"
+
+
+def test_same_names_in_another_project_cannot_inherit_review(service, monkeypatch):
+    first = run(service.check("test", ["1"], review_required=True))
+    original = service.lab.call
+
+    async def other_instance(action, **kwargs):
+        data = await original(action, **kwargs)
+        if action == "inspect":
+            data.update(target_id="elsewhere", pid=2, file="other.blend", scene_key="b" * 32)
+        return data
+
+    monkeypatch.setattr(service.lab, "call", other_instance)
+    run(service.inspect())
+    with pytest.raises(ValueError, match="scene"):
+        run(service.create("test"))
+    with pytest.raises(ValueError, match="job"):
+        run(service.export(first["job_id"], "wrong", approved_revision=first["review"]["revision"]))
+    other = run(service.check("elsewhere", ["1"]))
+    assert not other["review"]["review_required"]
+    with pytest.raises(ValueError, match="review"):
+        run(service.export(other["job_id"], "wrong", approved_revision=first["review"]["revision"]))
+    assert not {"create", "stage"}.intersection(service.lab.calls)
+    assert run(service.export(other["job_id"], "direct"))["files"]
+
+
+def test_review_survives_stale_stage_and_overlapping_recheck(service, monkeypatch):
+    first = run(service.check("test", ["1", "2"], review_required=True))
+    original = service.lab.call
+
+    async def changed(action, **kwargs):
+        if action == "stage":
+            raise ValueError("Missing, duplicate or replaced part.")
+        return await original(action, **kwargs)
+
+    monkeypatch.setattr(service.lab, "call", changed)
+    with pytest.raises(ValueError, match="replaced part.*review"):
+        run(service.export(first["job_id"], "stale", approved_revision=first["review"]["revision"]))
+    assert first["job_id"] not in service.jobs
+    run(service.inspect())
+    retry = run(service.check("test", ["2"]))
+    assert retry["review"]["review_required"]
+    with pytest.raises(ValueError, match="review"):
+        run(service.export(retry["job_id"], "retry"))
+    service.lab.fail_motion = True
+    assert sample(service, job(service)).get("review") is None
+
+
 def test_block_reconnect_and_recover(service, tmp_path):
     key = job(service)
     assert not sample(service, key)["passed"]
@@ -203,6 +290,122 @@ def test_reverse_sweep_explains_required_motion_after_recheck(service):
     with pytest.raises(ValueError, match="motion check"):
         run(service.export(key, "unverified"))
     assert sample(service, key)["passed"]
+
+
+def test_two_sided_review_and_reconnect(service, tmp_path, monkeypatch):
+    original = service.lab.call
+    offsets = [-1.5, -1, 0, 1, 2]
+
+    async def simulate(action, **kw):
+        if action != "motion":
+            return await original(action, **kw)
+        assert kw["reverse_mm"] == 1.5 and kw["travel_mm"] == 2
+        stop = -1 if service.lab.fail_motion else None
+        return {
+            "parts": {k: service.lab.parts[k] for k in kw["expected"]},
+            "samples": [{"mm": x, "overlap_mm3": {"2": 0, "3": int(x == stop)}} for x in offsets],
+            "passed": stop is None,
+            "first_blocked_mm": stop,
+            "inconclusive_mm": [],
+        }
+
+    monkeypatch.setattr(service.lab, "call", simulate)
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "X", "travel_mm": 2, "step_mm": 1}
+    blocked = run(service.sample(job(service), **args, reverse_mm=1.5))
+    assert not blocked["passed"] and blocked["first_blocked_mm"] == -1
+    assert "review" not in blocked
+    fresh = Session(service.lab)
+    run(fresh.inspect())
+    key = run(fresh.check("test", ["1", "2"], review_required=True))["job_id"]
+    for reverse in (0, 1, 2):
+        with pytest.raises(ValueError, match="reverse 1.5 mm"):
+            run(fresh.sample(key, **args, reverse_mm=reverse))
+        with pytest.raises(ValueError, match="motion check"):
+            run(fresh.export(key, "partial"))
+    assert not (tmp_path / "out").exists()
+    service.lab.fail_motion = False
+    first = run(fresh.sample(key, **args, reverse_mm=1.5))["review"]["revision"]
+    offsets[0] = 0  # A response of the right length can still omit the reverse endpoint.
+    with pytest.raises(ValueError, match="Missing motion sample"):
+        run(fresh.sample(key, **args, reverse_mm=1.5))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "partial", approved_revision=first))
+    offsets[0] = -1.5
+    offsets[2:4] = [False, True]
+    with pytest.raises(ValueError, match="Missing motion sample"):
+        run(fresh.sample(key, **args, reverse_mm=1.5))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "malformed", approved_revision=first))
+    offsets[2:4] = [0, 1]
+    current = run(fresh.sample(key, **args, reverse_mm=1.5))["review"]["revision"]
+    with pytest.raises(ValueError, match="approval"):
+        run(fresh.export(key, "old", approved_revision=first))
+    assert "stage" not in service.lab.calls
+    assert run(fresh.export(key, "both", approved_revision=current))["approved_revision"] == current
+
+
+def test_legacy_motion_without_reverse_extent(service):
+    service.lab.fail_motion = False
+    assert sample(service, job(service))["passed"]
+    assert service.entries()[0]["motion"] == {"axis": "X", "travel_mm": 2, "step_mm": 1}
+    fresh = Session(service.lab)
+    run(fresh.inspect())
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "X", "travel_mm": 2, "step_mm": 1}
+    key = job(fresh)
+    assert run(fresh.sample(key, **args, reverse_mm=0))["passed"]
+    with pytest.raises(ValueError, match="original motion"):
+        run(fresh.sample(key, **args, reverse_mm=1))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "invalidated"))
+
+
+def test_reverse_extent_counts_against_budget(service):
+    key = job(service)
+    args = {"moving": "1", "fixed": ["2", "3"], "axis": "-X", "travel_mm": 250, "step_mm": 1}
+    with pytest.raises(ValueError, match="512"):
+        run(service.sample(key, **args, reverse_mm=5.1))
+    assert not service.entries()
+    with pytest.raises(ValueError, match="Incomplete motion result"):
+        # Exactly 512 comparisons must reach the worker, which returns only three samples.
+        run(service.sample(key, **args, reverse_mm=5))
+    assert service.lab.calls.count("motion") == 1
+
+
+def test_decimal_steps_use_distinct_endpoints(service, monkeypatch):
+    original = service.lab.call
+
+    async def full_budget(action, **kw):
+        if action != "motion":
+            return await original(action, **kw)
+        return {
+            "parts": {k: service.lab.parts[k] for k in kw["expected"]},
+            "samples": [{"mm": i * 3 / 10, "overlap_mm3": {"2": 0}} for i in range(-7, 505)],
+            "passed": True,
+            "first_blocked_mm": None,
+            "inconclusive_mm": [],
+        }
+
+    monkeypatch.setattr(service.lab, "call", full_budget)
+    key = job(service)
+    args = {"moving": "1", "fixed": ["2"], "axis": "X", "reverse_mm": 2.1, "step_mm": 0.3}
+    with pytest.raises(ValueError, match="512"):
+        run(service.sample(key, **args, travel_mm=151.21))
+    assert run(service.sample(key, **args, travel_mm=151.2))["passed"]
+
+
+def test_motion_argument_error_vs_refused_retry(service, monkeypatch):
+    monkeypatch.setattr("model_to_print_mcp.server.session", lambda ctx: service)
+    service.lab.fail_motion = False
+    key = run(service.check("test", ["1", "2"], review_required=True))["job_id"]
+    revision = sample(service, key)["review"]["revision"]
+    args = {"job_id": key, "moving": "1", "fixed": ["2", "3"], "travel_mm": 2}
+    with pytest.raises(ToolError, match="reverse_mm"):
+        run(mcp.call_tool("sample_linear_motion", {**args, "reverse_mm": -1}))
+    assert run(service.export(key, "same", approved_revision=revision))["files"]
+    with pytest.raises(ToolError, match="original motion"):
+        run(mcp.call_tool("sample_linear_motion", {**args, "reverse_mm": 1}))
+    with pytest.raises(ValueError, match="motion check"):
+        run(service.export(key, "mismatch", approved_revision=revision))
 
 
 def test_rename_preserves_motion_requirements(service, tmp_path, monkeypatch):
@@ -278,7 +481,8 @@ def test_required_bends_need_current_part_and_studio(service, tmp_path):
 
 
 def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
-    def failed(batch, folder, records, parts, wall_bends):
+    def failed(batch, folder, records, parts, wall_bends, *, before_slice):
+        before_slice()
         assert len(list(batch.glob("*.stl"))) == 2
         (batch / "partial.3mf").write_bytes(b"bad")
         raise ValueError("Slice failed")
@@ -289,16 +493,29 @@ def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
     assert not list((tmp_path / "out").iterdir())
 
 
-@pytest.mark.parametrize(
-    "fault", ["uncertain", "interrupted", "missing_retry", "recovered", "first", "missing_id"]
-)
-def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, fault):
-    """Run the real exporter, with only geometry staging and the Studio executable simulated."""
+@pytest.fixture
+def two_plate_studio(tmp_path, monkeypatch):
     binary = tmp_path / "studio.exe"
     binary.touch()
     (tmp_path / "process.json").write_text('{"type":"process"}')
     monkeypatch.setenv("MODEL_TO_PRINT_STUDIO", str(binary))
     monkeypatch.setenv("MODEL_TO_PRINT_PROFILES", str(tmp_path))
+
+    def orient(*args, **kwargs):
+        return {
+            "dimensions_mm": [16, 12, 0.8],
+            "triangles": 12,
+            "orientation": {"roots_checked": True},
+        }
+
+    monkeypatch.setattr("model_to_print_mcp.validation.orientation.orient", orient)
+
+
+@pytest.mark.parametrize(
+    "fault", ["uncertain", "interrupted", "missing_retry", "recovered", "first", "missing_id"]
+)
+def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, two_plate_studio, fault):
+    """Run the real exporter, with only geometry staging and the Studio executable simulated."""
     attempts = []
 
     def simulate(studio, work, output, args, deadline):
@@ -326,15 +543,7 @@ def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, fault
             result.write_text(json.dumps(data))
         companion(p, boxes=boxes, studio=True)
 
-    def orient(*args, **kwargs):
-        return {
-            "dimensions_mm": [16, 12, 0.8],
-            "triangles": 12,
-            "orientation": {"roots_checked": True},
-        }
-
     monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
-    monkeypatch.setattr("model_to_print_mcp.validation.orientation.orient", orient)
     key = job(service)
     if fault == "recovered":
         result = run(service.export(key, "pair"))
@@ -360,7 +569,8 @@ def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
     service.lab.fail_motion = False
     assert sample(service, key)["passed"]
 
-    def sliced(*args):
+    def sliced(*args, before_slice):
+        before_slice()
         service.lab.parts[changed]["fingerprint"] = "edited"
         return {"status": "sliced"}
 
@@ -368,6 +578,73 @@ def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
     with pytest.raises(ValueError, match="changed while slicing"):
         run(service.export(key, "stale"))
     assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize(
+    "change,expected",
+    [
+        ("stage", []),
+        ("draft", ["draft"]),
+        ("reopen", ["draft", "reopen"]),
+        ("file", []),
+        ("invalid", []),
+        ("none", ["draft", "reopen", "rear"]),
+    ],
+)
+def test_live_binding_before_every_slice(
+    service, tmp_path, monkeypatch, two_plate_studio, change, expected
+):
+    """The worker must stop before starting the next Studio process."""
+    launched = []
+    original = service.lab.call
+
+    async def live(action, **kwargs):
+        assert kwargs["target"] == "test"
+        data = await original(action, **kwargs)
+        if action == "stage" and change == "stage":
+            service.lab.parts["3"]["fingerprint"] = "moved stop"
+        if action == "check" and "stage" in service.lab.calls:
+            assert set(kwargs["ids"]) == {"1", "2", "3"}
+            if change == "file":
+                raise ValueError("Scene, instance or units changed.")
+            if change == "invalid":
+                data["parts"]["1"]["passed"] = False
+        return data
+
+    def simulate(studio, work, output, args, deadline):
+        launched.append(output.name)
+        if change == output.name:
+            service.lab.parts["3"]["fingerprint"] = "moved stop"
+        output.mkdir()
+        p = project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+            return
+        if output.name == "reopen":
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+        companion(p, studio=True)
+
+    monkeypatch.setattr(service.lab, "call", live)
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    service.lab.fail_motion = False
+    key = run(service.check("test", ["1", "2"], review_required=True))["job_id"]
+    review = sample(service, key)["review"]
+
+    async def export():
+        async with asyncio.timeout(10), service.serial():
+            return await service.export(key, "pair", approved_revision=review["revision"])
+
+    if change == "none":
+        result = run(export())
+        assert result["review"] == review
+        assert result["approved_revision"] == review["revision"]
+        assert result["studio_project"]["seam_adjusted"]
+    else:
+        with pytest.raises(ValueError, match="review"):
+            run(export())
+        assert key not in service.jobs
+        assert not list((tmp_path / "out").iterdir())
+    assert launched == expected
 
 
 def test_interrupted_write_no_retry(service):

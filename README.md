@@ -14,7 +14,7 @@ Describe the intended use, anything the part must fit and any constraints you al
 
 > Can you make a small dovetail slide I can print? I want the carriage to move freely by hand. Show me the design and check the travel before we slice it.
 
-Expect the agent to explain the dimensions and clearance it chose, what it tested and what still needs a physical trial. With that review request, the agent should pause before slicing. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF. Open the **3MF as a project** in Bambu Studio, review the settings and slice it to inspect the paths in Preview.
+Expect the agent to identify the Blender instance, file, scene and revision, explain the dimensions and clearance, and show the travel results and remaining risks. With that review request, the agent should pause before slicing. If the checked design changes, review the new revision before approving it. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF. Open the **3MF as a project** in Bambu Studio, review the settings and slice it to inspect the paths in Preview.
 
 If a check fails, the useful answer is specific. For example, “The carriage clears the rail through the sampled travel, but the first layer loses an outer wall at the bend.” That tells you where to investigate while keeping the requested fit intact.
 
@@ -26,7 +26,7 @@ The [optional maker skill](skills/model-to-print/SKILL.md) guides design and tro
 2. **Plan for printing before modeling.** Identify mating surfaces, intended motion, load paths, likely build orientation and access for support removal. Explain why a prior design's settings apply. State assumptions and distinguish a gap per side from the total allowance.
 3. **Reuse what applies.** Prefer a suitable MCP operation. Write custom Python when it helps create a new shape or measure something the tools cannot. Use the available checks on the resulting Blender meshes.
 4. **Diagnose failures before revising.** Include all relevant stops in motion checks. If a wall path breaks, inspect its layer, seam and print pose before changing geometry. Preserve the requested fit and repeat the full required checks after edits.
-5. **Report the evidence.** Separate design dimensions, sampled motion, sliced paths and physical results. Honor review requests before calling `export_stl`, which starts a test slice when Studio is configured. Explain any refusal and what remains unverified.
+5. **Report the evidence.** Separate design dimensions, sampled motion, sliced paths and physical results. For review requests, set `review_required` on `check_mesh` and wait for [approval of the latest revision](docs/tools.md#design-review) before calling `export_stl`. With Studio configured this starts a test slice. Explain any refusal and what remains unverified.
 
 ### What reuse looks like
 

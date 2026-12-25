@@ -17,6 +17,10 @@ Start the MCP bridge in the dedicated Blender window. In Codex, open the trusted
 
 Expect one 20 × 12 × 4 mm part. Base, Lid and Lid stop must stay out. With Studio configured, open `bracket-test/bracket-test.3mf` as a project. Confirm **Global → Quality → Wall generator** shows **Arachne**.
 
+> Show me the bracket and its dimensions before you slice it. Wait for my approval.
+
+Expect the [review](../docs/tools.md#design-review) to identify the Blender instance, project, scene and revision. No export should start while approval is pending. If the bracket changes, expect fresh measurements and another review. Only an approved revision should reach Studio.
+
 > Check Lid and Base. Move Lid along +X through 16 mm at 1 mm steps against Base and Lid stop. Export the pair only if the whole test passes.
 
 The first blocked sample is 4 mm. In Blender move Lid stop out of the path, then ask for fresh checks with the same participants before export.

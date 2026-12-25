@@ -35,7 +35,7 @@ The comparisons below cover the current implementation. The [prioritized backlog
 | Feature | Access | Work the agent can reuse | Scratch | Lab |
 | --- | --- | --- | --- | --- |
 | Check printable solids | `check_mesh` | Check evaluated meshes for connectivity, boundaries, non-manifold edges, winding, tiny edges, degenerate faces and positive volume. Get per-part results. | High | High |
-| Detect stale checks | `check_mesh` and `export_stl` | Tie a passing job to the checked parts. Recheck the relevant geometry, transforms and obstacles before releasing files. | High | High |
+| Detect stale checks | `check_mesh`, `sample_linear_motion` and `export_stl` | Bind requested [design reviews](tools.md#design-review) to the latest passing revision. Recheck the target, parts and obstacles before each slice and before release. | High | High |
 | Test straight travel | `sample_linear_motion` | Sample a moving part against each specified obstacle on temporary copies. Get overlap volumes, peak overlap and the first blocked position, even when both endpoints clear. | High | High |
 | Preserve required checks | Built into motion and export | Keep the original participants, axis, travel and interval across rechecks and reconnects. A failed or incomplete required sweep blocks export. | High | High |
 

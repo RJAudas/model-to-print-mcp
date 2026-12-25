@@ -17,16 +17,28 @@ For example, a live rail measuring 48 × 16 × 6 mm needs a 49 × 17 mm tray ope
 
 ## Check and sample
 
-- `check_mesh(target_id, part_ids)` accepts 1–32 distinct IDs for the export. It reads evaluated viewport geometry with world transforms. Each object must have one connected closed solid, positive signed volume, consistent winding and no boundary, non-manifold or tiny edges or degenerate faces. Review the per-part counts. A failed check returns no job. A new check supersedes prior overlapping jobs in that session.
-- `sample_linear_motion(job_id, moving, fixed, axis="X", travel_mm=16, step_mm=1)` takes one moving export ID and 1–32 distinct fixed IDs, including other exported parts and any extra obstacles. Use X, Y, Z or their negative forms. Use positive travel and step between 0.001 and 10,000. Include both endpoints and a final partial step if needed. The maximum is 512 sample and obstacle comparisons per request.
+- `check_mesh(target_id, part_ids, review_required=False)` accepts 1–32 distinct IDs for the export. It reads evaluated viewport geometry with world transforms. Each object must have one connected closed solid, positive signed volume, consistent winding and no boundary, non-manifold or tiny edges or degenerate faces. Review the per-part counts. A failed check returns no job. A new check supersedes prior overlapping jobs in that session.
+- `sample_linear_motion(job_id, moving, fixed, axis="X", travel_mm=16, step_mm=1, reverse_mm=0)` takes one moving export ID and 1–32 distinct fixed IDs, including other exported parts and any extra obstacles. Use X, Y, Z or their negative forms. Use forward travel and step between 0.001 and 10,000. The optional opposite extent is between 0 and 10,000. The maximum is 512 sample and obstacle comparisons per request.
+
+Give both directions in one call. Samples run from `-reverse_mm` through zero to `+travel_mm` along the specified axis. Each side steps from the current pose and includes its endpoint even for a partial step. The current pose appears once. Blocked and inconclusive positions use the same signed offsets.
+
+For a new slide with no specified travel, pass the generator's `full_travel` fields together. On the default slide these are `axis="X", reverse_mm=5, travel_mm=21`. The carriage stays entirely over the rail across the 26 mm span. A 1 mm step checks 27 positions. For an explicit 16 mm positive X request, leave `reverse_mm` at zero and check 17 positions instead.
 
 Temporary copies use exact Boolean intersections. Every sample returns the volume in mm³ by obstacle ID. The first volume above 0.0001 mm³ blocks the job. The peak is the largest individual pair overlap. An inconclusive result also blocks export. Inspect the first blocked position, even when both ends clear. Contact can have zero overlap.
 
 The generated carriage must be checked against its matching rail. For existing objects, the server learns that motion is required when a motion request is made. Specify every relevant obstacle. The server cannot infer movement from an arbitrary mesh or check an unlisted obstacle.
 
+## Design review
+
+When the maker asks to review before slicing, set `review_required=true` on the mesh check. Complete all required motion checks first. Each passing mesh or motion result includes a `review` with the Blender process ID (`pid`), saved `file`, `scene`, `target_id`, `export_ids`, `review_required` and an opaque `revision`. Show the maker the instance, project, scene, revision, dimensions, assumptions and checks. Confirm the intended project even when two windows show identically named parts.
+
+Wait for approval of that specific design. Pass its `review.revision` as `approved_revision` on export. A new successful check issues a new revision, even on the same job. For example, moving a stop outside the exported pair and repeating a clear sweep still requires fresh approval. A missing required approval or any mismatched approval blocks export before staging. The result echoes the review and supplied approval.
+
+The revision covers the live evaluated parts and tested obstacles on that target. Selection, renaming a part, unrelated objects and slicer settings are outside its scope. The client communicates the maker's decision. The server cannot authenticate that conversation. Direct requests still work without a review flag. A review request follows the marked part IDs on the same target through rechecks in this session, including STL-only export. After reconnecting or changing targets, explicitly request review again. Never transfer approval to another job.
+
 ## Export
 
-`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `MODEL_TO_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
+`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None, approved_revision=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `MODEL_TO_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
 
 The server compares six bed faces for each part. It prefers an end face on recognized extrusions with abrupt shoulders. Generated slides require this orientation. Each optional mapping uses exported IDs and world axes.
 
@@ -38,7 +50,7 @@ The server compares six bed faces for each part. It prefers an end face on recog
 
 X, Y and Z map to print coordinates YZX, ZXY and XYZ. A negative build direction also reverses print X to preserve winding. Every print copy lands at Z = 0. A conflicting axis, unknown ID or unsupported required section blocks the batch. See [print orientation](print-orientation.md) for the measurements and limits.
 
-The server rechecks evaluated geometry, transforms and slide tags. It verifies the staged assembly-space solids, rotates the copies including normals and verifies the new binary lengths, triangle counts and bounds within 0.001 mm.
+The server rechecks evaluated geometry, transforms and slide tags. It verifies the staged assembly-space solids, rotates the copies including normals and verifies the new binary lengths, triangle counts and bounds within 0.001 mm. Before each Studio slice, including the draft, reopened project and any seam retry, it checks the live target and all participants again. A changed design requires fresh inspection and checks. Return the changed design for renewed review before slicing.
 
 With [Studio configured](windows.md), expect `studio_project.status` of `sliced` and a relative `path` to an editable, single-filament `<folder>.3mf`. The server test-slices the final project with the bed faces locked, checks each plate and rechecks Blender parts and motion obstacles before releasing the batch. Failed checks, slice warnings and stale data withhold the entire folder. `desktop_overrides` confirms the saved keys. Check the desktop dropdown separately. Without either Studio setting, `status` is `unconfigured` and the batch contains only STLs.
 
@@ -46,6 +58,6 @@ Use [`wall_bends`](print-orientation.md#verify-load-bearing-bends) to add 1–64
 
 ## Recovering a job
 
-The private journal remembers motion requirements per saved file and scene. Even after reconnecting, repeat the original motion with the original participants, axis, travel and step. To inspect a changed design, start from `inspect_scene` and rerun all checks. A prior pass is never restored from disk. If parts cannot be matched, keep the job blocked.
+The private journal remembers motion requirements per saved file and scene. Even after reconnecting, repeat the original motion with the original participants, axis, both travel extents and step. Existing one-way entries have zero reverse travel. A failed sweep or a mismatch with the journal invalidates the previous pass. Schema errors such as a negative `reverse_mm` leave the job untouched because the request never reaches it. Resolve errors and complete the required check before requesting approval. To inspect a changed design, start from `inspect_scene` and rerun all checks. A prior pass is never restored from disk. If parts cannot be matched, keep the job blocked.
 
 Use separate named scenes for independent design studies. The journal is local workflow state, not a security boundary. Export through Blender itself and copies opened on other machines are outside this server’s control. If Blender fails to answer during a write, inspect the file, recovery folder and output directory before considering another operation.

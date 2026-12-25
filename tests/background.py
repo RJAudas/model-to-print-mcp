@@ -83,7 +83,7 @@ def bracket(target):
     print("PASS existing, changed, missing face, replaced, units, scene")
 
 
-def sweep(target, moving, fixed):
+def sweep(target, moving, fixed, **motion):
     ids = [moving, *fixed]
     report = run("check", target=target, ids=ids)
     assert report["passed"], report
@@ -96,11 +96,13 @@ def sweep(target, moving, fixed):
         "travel_mm": 16,
         "step_mm": 1,
         "expected": expected,
+        **motion,
     }
     start = run("inspect")
     r = run("motion", **kwargs)
     assert run("inspect") == start
-    assert len(r["samples"]) == 17
+    if not motion:
+        assert len(r["samples"]) == 17
     return r
 
 
@@ -122,6 +124,25 @@ def slide(target, temp):
     assert r["parts"][cap]["dimensions_mm"] == [10, 14, 6.5]
     clean = sweep(target, cap, [rail])
     assert clean["passed"], clean
+    full = r["full_travel"]
+    assert full == {"axis": "X", "reverse_mm": 5, "travel_mm": 21}
+    both = sweep(target, cap, [rail], **full, step_mm=0.25)
+    assert both["passed"] and both["peak_mm3"] == 0
+    assert [s["mm"] for s in both["samples"]] == [i / 4 for i in range(-20, 85)]
+    assert both["parts"] == clean["parts"]
+    partial = sweep(target, cap, [rail], **full, step_mm=4)
+    assert [s["mm"] for s in partial["samples"]] == [-5, -4, 0, 4, 8, 12, 16, 20, 21]
+    decimal = sweep(target, cap, [rail], reverse_mm=2.1, travel_mm=151.2, step_mm=0.3)
+    assert [s["mm"] for s in decimal["samples"]] == [i * 3 / 10 for i in range(-7, 505)]
+    rejects(
+        "motion",
+        target=target,
+        moving=cap,
+        fixed=[rail],
+        expected={i: p["fingerprint"] for i, p in clean["parts"].items()},
+        **full,
+        step_mm=0.05,
+    )
     out = Path(temp) / "pair"
     out.mkdir()
     before = run("inspect")
@@ -158,6 +179,21 @@ def slide(target, temp):
     for i, step in enumerate(bad["samples"]):
         assert abs(step["overlap_mm3"][stop] - int(4 <= i <= 13)) < 1e-4
         assert step["overlap_mm3"][rail] < 1e-4
+    blocked = sweep(target, cap, [rail, stop], **full)
+    assert blocked["first_blocked_mm"] == 4 and not blocked["passed"]
+    core.resolve([stop])[0].location.x = 1.5
+    assert sweep(target, cap, [rail, stop])["passed"]
+    reverse = sweep(target, cap, [rail, stop], **full)
+    assert reverse["first_blocked_mm"] == -5 and not reverse["passed"]
+    for length in (15, 15.0005, 50):
+        pair = run("create", **dict(args, rail_mm=length, collection=f"Slide{length}"))
+        plan = pair["full_travel"]
+        test = sweep(target, pair["carriage_id"], [pair["rail_id"]], **plan)
+        sign = 1 if plan["axis"] == "X" else -1
+        positions = [sign * s["mm"] for s in test["samples"]]
+        assert test["passed"] and positions.count(0) == 1
+        assert min(positions) == -5
+        assert max(positions) == pair["parts"][pair["rail_id"]]["dimensions_mm"][0] - 15
     print("PASS generated, 17 samples, contacts, obstruction, cleanup")
 
 
@@ -187,6 +223,32 @@ def lid(target):
     print("PASS existing box, sliding lid, moved stop")
 
 
+def switch_project(target, temp):
+    # Save As preserves even the session IDs and evaluated geometry. The file
+    # must still be part of the binding on both write paths.
+    part = core.object_id(bpy.data.objects["Lid"])
+    expected = {part: run("check", target=target, ids=[part])["parts"][part]["fingerprint"]}
+    other = Path(temp) / "other.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(other))
+    before = run("inspect")
+    assert before["target_id"] != target and before["scene"] == "SlideDemo"
+    assert run("check", target=before["target_id"], ids=[part])["passed"]
+    out = Path(temp) / "wrong-project"
+    out.mkdir()
+    rejects("stage", target=target, ids=[part], expected=expected, directory=str(out))
+    rejects(
+        "create",
+        target=target,
+        rail_mm=36,
+        carriage_mm=10,
+        gap_mm=0.25,
+        collection="Wrong",
+        recovery=str(out),
+    )
+    assert not list(out.iterdir()) and run("inspect") == before
+    print("PASS same parts and scene in another file, no redirected write")
+
+
 def main():
     scene = bpy.context.scene
     scene.name = "SlideDemo"
@@ -198,6 +260,7 @@ def main():
         bracket(target)
         slide(target, temp)
         lid(target)
+        switch_project(target, temp)
 
 
 if __name__ == "__main__":

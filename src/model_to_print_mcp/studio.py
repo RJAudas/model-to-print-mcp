@@ -122,7 +122,7 @@ def validate_slice(folder, records, plates):
         raise ValueError("Studio skipped a part.")
 
 
-def make_project(batch, folder, records, parts, wall_bends=None):
+def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice=None):
     """Only the operator's trusted configuration can select the executable or presets."""
     path = setting("STUDIO")
     profiles = setting("PROFILES")
@@ -158,6 +158,8 @@ def make_project(batch, folder, records, parts, wall_bends=None):
     resolved.write_text(json.dumps(prepare(profile, coupon=reference)), encoding="utf8")
     draft = work / "draft"
     deadline = time.monotonic() + 100
+    if before_slice is not None:
+        before_slice()
     run(
         studio,
         work,
@@ -198,6 +200,8 @@ def make_project(batch, folder, records, parts, wall_bends=None):
             ):
                 raise ValueError("Incomplete 3MF.")
         test = work / name
+        if before_slice is not None:
+            before_slice()
         run(
             studio,
             work,
