@@ -2,9 +2,7 @@
 
 import json
 import math
-import os
 import re
-import subprocess
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -12,8 +10,10 @@ from zipfile import ZipFile
 
 from .process import SETTINGS, _settings, prepare, prepare_project
 from .settings import setting
+from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
 from .validation.coupon import check
-from .validation.placement import checking, gcode_path
+from .validation.placement import check_member, checking, gcode_path, preflight
+from .validation.slice import SliceError, read_report, require_output
 from .validation.walls import InterruptedWall, verify_walls
 
 
@@ -35,38 +35,6 @@ def reference_pair(records, parts):
         ):
             return False
     return True
-
-
-def run(studio, work, output, args, deadline):
-    output.mkdir()
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise ValueError("Studio exceeded its slice budget.")
-    try:
-        subprocess.run(
-            [
-                str(studio),
-                "--debug",
-                "2",
-                "--orient",
-                "0",
-                "--outputdir",
-                str(output),
-                *map(str, args),
-            ],
-            cwd=output,
-            timeout=remaining,
-            check=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=dict(os.environ, APPDATA=str(work), LOCALAPPDATA=str(work)),
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise ValueError(
-            "Studio failed or timed out. Check the configured profiles and bed fit."
-        ) from exc
 
 
 def editable(source, target):
@@ -97,17 +65,17 @@ def validate_slice(folder, records, plates):
     """Check the export contract in the same plate order as placement verification."""
     pending = {Path(f["path"]).name: f for f in records}
     for plate in plates:
-        if plate["warning_message"]:
-            raise ValueError("Studio reported a warning. Review the plate before exporting.")
+        if plate.get("warning_message") != "":
+            raise SliceError("Studio reported a warning. Review the plate before exporting.")
         with checking(plate), gcode_path(folder, plate).open(encoding="utf8") as fp:
             arachne = any(line.strip() == "; wall_generator = arachne" for line in fp)
         if not arachne:
-            raise ValueError("Studio did not slice with Arachne.")
+            raise SliceError("Studio did not slice with Arachne.")
         for obj in plate["objects"]:
             with checking(plate):
                 item = pending.pop(obj["name"], None)
                 if item is None or obj["triangle_count"] != item["triangles"]:
-                    raise ValueError("Unexpected or repaired part in the slice.")
+                    raise SliceError("Unexpected or repaired part in the slice.")
                 box = obj["bbox"]
                 x, y, z = item["dimensions_mm"]
                 # Studio can rotate the arrangement on the bed. It must keep Z.
@@ -116,14 +84,39 @@ def validate_slice(folder, records, plates):
                     math.isclose(a, b, abs_tol=0.001)
                     for a, b in zip(actual, sorted([x, y]) + [z, 0])
                 ):
-                    raise ValueError("Studio changed the expected pose or scale.")
+                    raise SliceError("Studio changed the expected pose or scale.")
         yield plate
     if pending:
-        raise ValueError("Studio skipped a part.")
+        raise SliceError("Studio skipped a part.")
+
+
+def prepare_copy(work, source, inputs, reference, rear_seam):
+    candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
+    prepare_project(source, candidate, coupon=reference, rear_seam=rear_seam)
+    with ZipFile(candidate) as z:
+        settings = json.loads(z.read(SETTINGS))
+        if (
+            settings.get("printer_settings_id") != inputs["machine"]["name"]
+            or settings.get("print_settings_id") != inputs["process"]["name"]
+            or settings.get("filament_settings_id") != [inputs["filament"]["name"]]
+            or not valid_height(settings.get("layer_height"))
+        ):
+            raise SliceError("Check the draft project profile IDs and layer height.")
+        keys = set(settings["different_settings_to_system"][0].split(";"))
+        expected = _settings(inputs["process"], reference)
+        if rear_seam:
+            expected["seam_position"] = "back"
+        if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
+            raise SliceError("Desktop process overrides were lost.")
+    return candidate, settings
 
 
 def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice=None):
     """Only the operator's trusted configuration can select the executable or presets."""
+    for item in records:
+        pose = item["orientation"]
+        pose.pop("wall_continuity", None)
+        pose["toolpaths_verified"] = False
     path = setting("STUDIO")
     profiles = setting("PROFILES")
     if not path and not profiles:
@@ -142,107 +135,122 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         raise ValueError("Missing Studio or local profile folder.")
     files = [batch / Path(f["path"]).name for f in records]
     work = batch.parent / "studio"
-    work.mkdir()
-    machine, process, filament = (presets / f"{p}.json" for p in ("machine", "process", "filament"))
-    profile = json.loads(process.read_text(encoding="utf-8-sig"))
+    try:
+        work.mkdir()
+    except OSError:
+        raise SliceError("Could not create a fresh Studio workspace.") from None
+    inputs = load_profiles(presets, work)
+    profile = inputs["process"]
     reference = (
         reference_pair(records, parts)
-        and profile.get("name") == "0.20mm Standard @BBL P3C"
+        and profile["name"] == "0.20mm Standard @BBL P3C"
         and profile.get("curr_bed_type") == "Textured PEI Plate"
-        and json.loads(machine.read_text(encoding="utf-8-sig")).get("name")
-        == "Bambu Lab P3C 0.4 nozzle"
-        and json.loads(filament.read_text(encoding="utf-8-sig")).get("name")
-        == "Bambu PLA Basic @BBL P3C"
+        and inputs["machine"]["name"] == "Bambu Lab P3C 0.4 nozzle"
+        and inputs["filament"]["name"] == "Bambu PLA Basic @BBL P3C"
     )
     resolved = work / "process.json"
-    resolved.write_text(json.dumps(prepare(profile, coupon=reference)), encoding="utf8")
-    draft = work / "draft"
+    try:
+        resolved.write_text(json.dumps(prepare(profile, coupon=reference)), encoding="utf8")
+    except (ValueError, TypeError, OSError, OverflowError):
+        raise SliceError("Check the resolved Studio process profile.") from None
+    source = work / "editable.3mf"
+    final = batch / f"{folder}.3mf"
+    marks = {f"part-{key}.stl": value for key, value in (wall_bends or {}).items()}
     deadline = time.monotonic() + 100
     if before_slice is not None:
         before_slice()
-    run(
-        studio,
-        work,
-        draft,
-        [
-            "--load-settings",
-            f"{machine};{resolved}",
-            "--load-filaments",
-            filament,
-            "--arrange",
-            "1",
-            "--slice",
-            "0",
-            "--export-3mf",
-            "draft.3mf",
-            *files,
-        ],
-        deadline,
-    )
-    source = work / "editable.3mf"
-    editable(draft / "draft.3mf", source)
-    final = batch / f"{folder}.3mf"
-    marks = {f"part-{key}.stl": value for key, value in (wall_bends or {}).items()}
-
-    def inspect_copy(name, rear_seam):
-        candidate = work / f"{name}.3mf"
-        prepare_project(source, candidate, coupon=reference, rear_seam=rear_seam)
-        with ZipFile(candidate) as z:
-            settings = json.loads(z.read(SETTINGS))
-            keys = set(settings["different_settings_to_system"][0].split(";"))
-            expected = _settings(profile, reference)
-            if rear_seam:
-                expected["seam_position"] = "back"
-            if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
-                raise ValueError("Desktop process overrides were lost.")
-            if len(ET.fromstring(z.read("3D/3dmodel.model")).findall("{*}build/{*}item")) != len(
-                files
-            ):
-                raise ValueError("Incomplete 3MF.")
-        test = work / name
-        if before_slice is not None:
-            before_slice()
+    with attempt(work, "draft", records) as (draft, since):
         run(
             studio,
             work,
-            test,
-            ["--arrange", "0", "--slice", "0", "--export-3mf", "slice.3mf", candidate],
+            draft,
+            [
+                "--load-settings",
+                f"{work / 'machine.json'};{resolved}",
+                "--load-filaments",
+                work / "filament.json",
+                "--arrange",
+                "1",
+                "--slice",
+                "0",
+                "--export-3mf",
+                "draft.3mf",
+                *files,
+            ],
             deadline,
         )
-        reports = verify_walls(
-            candidate,
-            test,
-            marks,
-            require_archive=True,
-            validate=lambda plates: validate_slice(test, records, plates),
-        )
-        count = len({r["plate"] for r in reports})
-        if reference and check(test):
-            raise ValueError("A reference dovetail bend lost a continuous wall.")
-        candidate.rename(final)
-        return settings, count, reports
+        result = read_report(draft, since)
+        path = draft / "draft.3mf"
+        require_output(path, "draft 3MF", since)
+        with ZipFile(path) as archive:
+            (draft / "project.json").write_bytes(archive.read(SETTINGS))
+            _, plates = preflight(archive, draft, result["sliced_plates"], since, managed=True)
+            embedded = [n for n in archive.namelist() if n.endswith((".gcode", ".bgcode"))]
+            expected = [f"Metadata/{gcode_path(draft, p).name}" for p in plates]
+            if sorted(embedded) != sorted(expected):
+                raise SliceError("Unexpected or missing draft plate G-code.")
+            model = ET.fromstring(archive.read("3D/3dmodel.model"))
+            if len(model.findall("{*}build/{*}item")) != len(files):
+                raise SliceError("Incomplete 3MF.")
+            names = [obj["name"] for p in plates for obj in p["objects"]]
+            if sorted(names) != sorted(f.name for f in files):
+                raise SliceError("Studio did not slice the complete batch.")
+            for plate in validate_slice(draft, records, plates):
+                check_member(archive, gcode_path(draft, plate))
+        editable(path, source)
+        candidate, settings = prepare_copy(work, source, inputs, reference, False)
+
+    def inspect_copy(name, candidate, settings):
+        if before_slice is not None:
+            before_slice()
+        with attempt(work, name, records) as (test, since):
+            (test / "project.json").write_text(json.dumps(settings), encoding="utf8")
+            run(
+                studio,
+                work,
+                test,
+                ["--arrange", "0", "--slice", "0", "--export-3mf", "slice.3mf", candidate],
+                deadline,
+            )
+            reports = verify_walls(
+                candidate,
+                test,
+                marks,
+                require_archive=True,
+                archive_path=test / "slice.3mf",
+                since=since,
+                validate=lambda plates: validate_slice(test, records, plates),
+            )
+            if reference and check(test, since=since):
+                raise SliceError("A reference dovetail bend lost a continuous wall.")
+            by_name = {report["part"]: report for report in reports}
+            for item in records:
+                report = by_name[Path(item["path"]).name]
+                if item["orientation"]["roots_checked"] and report["status"] != "verified":
+                    raise SliceError(f"Could not locate the expected roots on {report['part']}.")
+            candidate.rename(final)
+            return reports, by_name
 
     adjusted = False
     try:
-        settings, count, reports = inspect_copy("reopen", False)
+        reports, by_name = inspect_copy("reopen", candidate, settings)
     except InterruptedWall:
         if reference or profile.get("seam_position") == "back":
             raise
         # Try once on a fresh private copy. All plates must pass together.
         adjusted = True
-        settings, count, reports = inspect_copy("rear", True)
-    by_name = {report["part"]: report for report in reports}
+        with stage_errors(work, "rear preparation", records):
+            candidate, settings = prepare_copy(work, source, inputs, reference, True)
+        reports, by_name = inspect_copy("rear", candidate, settings)
     for item in records:
         report = by_name[Path(item["path"]).name]
         pose = item["orientation"]
         pose["wall_continuity"] = report
         pose["toolpaths_verified"] = report["status"] == "verified"
-        if pose["roots_checked"] and not pose["toolpaths_verified"]:
-            raise ValueError(f"Could not locate the expected roots on {report['part']}.")
     return {
         "status": "sliced",
         "path": f"{folder}/{final.name}",
-        "plates": count,
+        "plates": len({r["plate"] for r in reports}),
         "wall_generator": "arachne",
         "desktop_overrides": True,
         "printer": settings["printer_settings_id"],

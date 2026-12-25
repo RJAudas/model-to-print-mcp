@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
+import shutil
 import struct
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -497,7 +500,11 @@ def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
 def two_plate_studio(tmp_path, monkeypatch):
     binary = tmp_path / "studio.exe"
     binary.touch()
-    (tmp_path / "process.json").write_text('{"type":"process"}')
+    for kind, name in (("process", "Test process"), ("filament", "PLA"), ("machine", "Test")):
+        data = {"name": name, "type": kind}
+        if kind == "process":
+            data["layer_height"] = "0.2"
+        (tmp_path / f"{kind}.json").write_text(json.dumps(data))
     monkeypatch.setenv("MODEL_TO_PRINT_STUDIO", str(binary))
     monkeypatch.setenv("MODEL_TO_PRINT_PROFILES", str(tmp_path))
 
@@ -519,7 +526,6 @@ def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, two_p
     attempts = []
 
     def simulate(studio, work, output, args, deadline):
-        output.mkdir()
         p = project(output, 2, studio=True)
         target = output / args[args.index("--export-3mf") + 1]
         if output.name == "draft":
@@ -553,7 +559,9 @@ def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, two_p
     else:
         error = InterruptedWall if fault == "interrupted" else UnverifiedPlacement
         msg = (
-            "Plate 2, part-2.stl" if fault in ("uncertain", "missing_id") else "Plate 1, part-1.stl"
+            "Plate 2, part-2.stl"
+            if fault in ("uncertain", "missing_id", "first")
+            else "Plate 1, part-1.stl"
         )
         with pytest.raises(error, match=msg):
             run(service.export(key, "pair"))
@@ -615,7 +623,6 @@ def test_live_binding_before_every_slice(
         launched.append(output.name)
         if change == output.name:
             service.lab.parts["3"]["fingerprint"] = "moved stop"
-        output.mkdir()
         p = project(output, 2, studio=True)
         if output.name == "draft":
             (output / "slice.3mf").rename(output / "draft.3mf")
@@ -645,6 +652,313 @@ def test_live_binding_before_every_slice(
         assert key not in service.jobs
         assert not list((tmp_path / "out").iterdir())
     assert launched == expected
+
+
+@pytest.mark.parametrize(
+    "stage,fault",
+    [
+        ("draft", -18),
+        ("reopen", -100),
+        ("rear", -18),
+        ("draft", "exit"),
+        ("reopen", "rejected_exit"),
+        ("draft", "stale_exit"),
+        ("draft", "timeout"),
+        ("draft", "missing"),
+        ("draft", "incomplete"),
+        ("draft", "no_dimensions"),
+        ("reopen", "no_dimensions"),
+        ("draft", "no_x"),
+        ("reopen", "nan_y"),
+        ("reopen", "missing_triangles"),
+        ("draft", "extra_gcode"),
+        ("reopen", "malformed"),
+        ("draft", "stale_report"),
+        ("reopen", "stale_archive"),
+        ("rear", "stale_gcode"),
+        ("reopen", "corrupt_archive"),
+        ("draft", "bad_id"),
+        ("draft", "bad_process"),
+        ("draft", "bad_filament"),
+        ("draft", "bad_height"),
+        ("reopen", "private_error"),
+        ("draft", "storage_error"),
+    ],
+)
+def test_studio_attempt_failure(service, tmp_path, monkeypatch, two_plate_studio, stage, fault):
+    from zipfile import ZipFile
+
+    attempts = []
+    private = str(tmp_path / "private-sentinel")
+
+    def launch(args, *, cwd, stdout, stderr, **kwargs):
+        attempts.append(cwd.name)
+        stdout.write(b"original output")
+        stderr.write(private.encode())
+        p = project(cwd, 2, studio=True)
+        archive = cwd / args[args.index("--export-3mf") + 1]
+        if stage == "rear" and cwd.name == "reopen":
+            (cwd / "plate_1.gcode").write_text(gcode("G1 E-1"))
+            companion(p, studio=True)
+        if cwd.name == "draft":
+            (cwd / "slice.3mf").rename(archive)
+        status = 0
+        if cwd.name == stage:
+            report = cwd / "result.json"
+            data = json.loads(report.read_bytes())
+            if fault in ("no_dimensions", "no_x", "nan_y", "missing_triangles"):
+
+                def unexpected(*args):
+                    pytest.fail("Incomplete report reached path or dimension checks")
+
+                monkeypatch.setattr("model_to_print_mcp.studio.check_member", unexpected)
+                monkeypatch.setattr("model_to_print_mcp.studio.validate_slice", unexpected)
+                monkeypatch.setattr(
+                    "model_to_print_mcp.validation.placement.check_member", unexpected
+                )
+                monkeypatch.setattr("model_to_print_mcp.validation.placement.instances", unexpected)
+                obj = data["sliced_plates"][-1]["objects"][0]
+                if fault == "no_dimensions":
+                    del obj["bbox"]
+                elif fault == "no_x":
+                    del obj["bbox"]["x"]
+                elif fault == "nan_y":
+                    obj["bbox"]["y"] = float("nan")
+                else:
+                    del obj["triangle_count"]
+                report.write_text(json.dumps(data))
+            elif isinstance(fault, int) or fault in (
+                "rejected_exit",
+                "storage_error",
+                "stale_exit",
+            ):
+                code = fault if isinstance(fault, int) else -100
+                report.write_text(
+                    json.dumps(
+                        {
+                            "return_code": code,
+                            "error_string": private,
+                            "layer_height": 0,
+                        }
+                    )
+                )
+                if fault in ("rejected_exit", "stale_exit"):
+                    status = 7
+                if fault == "stale_exit":
+                    os.utime(report, (100000, 100000))
+                if fault == "storage_error":
+                    (service.state / "studio-failures").touch()
+            elif fault == "exit":
+                status = 7
+            elif fault == "timeout":
+                raise subprocess.TimeoutExpired(private, 1)
+            elif fault == "missing":
+                report.unlink()
+            elif fault == "incomplete":
+                data["sliced_plates"].pop()
+                report.write_text(json.dumps(data))
+            elif fault == "extra_gcode":
+                with ZipFile(archive, "a") as z:
+                    z.writestr("Metadata/plate_3.gcode", b"extra")
+            elif fault == "malformed":
+                report.write_text("[")
+            elif fault in ("stale_archive", "corrupt_archive"):
+                shutil.copyfile(archive, cwd / "alternate.3mf")
+                if fault == "stale_archive":
+                    os.utime(archive, (100000, 100000))
+                else:
+                    archive.write_bytes(b"corrupt")
+            elif fault in ("stale_gcode", "stale_report"):
+                target = report if fault == "stale_report" else cwd / "plate_2.gcode"
+                os.utime(target, (100000, 100000))
+            elif fault in ("bad_id", "bad_process", "bad_filament", "bad_height"):
+                with ZipFile(archive) as z:
+                    files = {name: z.read(name) for name in z.namelist()}
+                key = "Metadata/project_settings.config"
+                settings = json.loads(files[key])
+                if fault == "bad_id":
+                    settings["printer_settings_id"] = private
+                elif fault == "bad_process":
+                    settings["print_settings_id"] = private
+                elif fault == "bad_filament":
+                    settings["filament_settings_id"] = [private]
+                else:
+                    settings["layer_height"] = "0"
+                files[key] = json.dumps(settings)
+                with ZipFile(archive, "w") as z:
+                    for name, value in files.items():
+                        z.writestr(name, value)
+            elif fault == "private_error":
+                raise PermissionError(private)
+        return subprocess.CompletedProcess(args, status)
+
+    monkeypatch.setattr("model_to_print_mcp.studio_run.subprocess.run", launch)
+    with pytest.raises(ValueError) as failed:
+        run(service.export(job(service), "attempt"))
+    error = str(failed.value)
+    assert stage in error and "sentinel" not in error and str(tmp_path) not in error
+    assert "sliced_plates" not in error and "Test process" not in error
+    assert attempts == ["draft", "reopen", "rear"][: ["draft", "reopen", "rear"].index(stage) + 1]
+    assert not list((tmp_path / "out").iterdir())
+    if fault == "storage_error":
+        assert "-100" in error and "save" in error
+        return
+    (failure,) = (service.state / "studio-failures").iterdir()
+    assert (failure / "stderr.log").read_bytes() == private.encode()
+    assert (failure / "stdout.log").read_bytes() == b"original output"
+    assert not any(f.suffix in (".gcode", ".stl", ".3mf") for f in failure.iterdir())
+    assert json.loads((failure / "process.json").read_bytes())["wall_generator"] == "arachne"
+    assert (failure / "machine.json").read_bytes() == (tmp_path / "machine.json").read_bytes()
+    assert (failure / "filament.json").read_bytes() == (tmp_path / "filament.json").read_bytes()
+    if stage == "rear":
+        assert json.loads((failure / "project.json").read_bytes())["seam_position"] == "back"
+    if isinstance(fault, int) or fault == "rejected_exit":
+        data = json.loads((failure / "result.json").read_bytes())
+        assert data["error_string"] == private and str(data["return_code"]) in error
+    if fault in ("exit", "rejected_exit"):
+        assert "7" in error and "7" in (failure / "status.txt").read_text()
+    if fault == "stale_exit":
+        assert "7" in error and "-100" not in error
+        assert "-100" not in (failure / "status.txt").read_text()
+        assert json.loads((failure / "result.json").read_bytes())["return_code"] == -100
+
+
+def test_rear_preparation_refuses_privately(service, tmp_path, monkeypatch, two_plate_studio):
+    attempts = []
+
+    def simulate(studio, work, output, args, deadline):
+        attempts.append(output.name)
+        p = project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        else:
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+            companion(p, studio=True)
+            (work / "rear.3mf").touch()
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    with pytest.raises(ValueError, match="rear") as failed:
+        run(service.export(job(service), "pair"))
+    assert str(tmp_path) not in str(failed.value)
+    assert attempts == ["draft", "reopen"]
+    assert not list((tmp_path / "out").iterdir())
+    (failure,) = (service.state / "studio-failures").iterdir()
+    assert "rear" in (failure / "status.txt").read_text()
+    assert (failure / "process.json").is_file()
+    assert not (failure / "result.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["machine", "process", "filament"])
+@pytest.mark.parametrize(
+    "fault", ["missing", "malformed", "type", "name", "inherits", "include", "list"]
+)
+def test_invalid_profiles_never_launch(
+    service, tmp_path, monkeypatch, two_plate_studio, kind, fault
+):
+    path = tmp_path / f"{kind}.json"
+    if fault == "missing":
+        path.unlink()
+    elif fault in ("malformed", "list"):
+        path.write_text("[" if fault == "malformed" else "[]")
+    else:
+        data = json.loads(path.read_bytes())
+        data[fault] = " " if fault == "name" else "private-sentinel"
+        path.write_text(json.dumps(data))
+    monkeypatch.setattr("model_to_print_mcp.studio.run", lambda *a: pytest.fail("launched"))
+    with pytest.raises(ValueError, match=kind) as err:
+        run(service.export(job(service), "pair"))
+    assert "sentinel" not in str(err.value) and str(tmp_path) not in str(err.value)
+    assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"compatible_printers": ["other"]},
+        {"layer_height": "nan"},
+        {"layer_height": True},
+        {"layer_height": "0"},
+        {"wall_loops": "private-sentinel"},
+    ],
+)
+def test_invalid_process_never_launches(service, tmp_path, monkeypatch, two_plate_studio, invalid):
+    path = tmp_path / "process.json"
+    path.write_text(json.dumps(json.loads(path.read_bytes()) | invalid))
+    monkeypatch.setattr("model_to_print_mcp.studio.run", lambda *a: pytest.fail("launched"))
+    with pytest.raises(ValueError, match="process") as err:
+        run(service.export(job(service), "pair"))
+    assert "sentinel" not in str(err.value)
+
+
+def test_fresh_slice_after_rejection(service, tmp_path, monkeypatch, two_plate_studio):
+    def simulate(studio, work, output, args, deadline):
+        project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        elif reject:
+            (output / "result.json").write_text('{"return_code": -18}')
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    key = job(service)
+    reject = False
+    assert run(service.export(key, "first"))["studio_project"]["status"] == "sliced"
+    first = tmp_path / "out/first/first.3mf"
+    prior = first.read_bytes()
+    reject = True
+    with pytest.raises(ValueError, match="-18"):
+        run(service.export(key, "second"))
+    assert list((tmp_path / "out").iterdir()) == [first.parent]
+    reject = False
+    assert run(service.export(key, "second"))["studio_project"]["status"] == "sliced"
+    assert first.read_bytes() == prior
+
+
+def test_reused_records_clear_evidence_on_early_and_late_failure(
+    service, tmp_path, monkeypatch, two_plate_studio
+):
+    from model_to_print_mcp import studio
+
+    def simulate(studio, work, output, args, deadline):
+        project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+            if fault == "early":
+                (output / "result.json").write_text('{"return_code": -100}')
+
+    verify = studio.verify_walls
+
+    def reports(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        if fault == "late":
+            result[-1]["status"] = "no_bends_detected"
+        return result
+
+    monkeypatch.setattr(studio, "run", simulate)
+    monkeypatch.setattr(studio, "verify_walls", reports)
+    records = [
+        {
+            "id": i,
+            "path": f"part-{i}.stl",
+            "triangles": 12,
+            "dimensions_mm": [16, 12, 0.8],
+            "orientation": {"roots_checked": True},
+        }
+        for i in ("1", "2")
+    ]
+    for index, fault in enumerate([None, "early", None, "late", None]):
+        batch = tmp_path / str(index) / "batch"
+        batch.mkdir(parents=True)
+        args = (batch, "pair", records, service.lab.parts)
+        if fault:
+            with pytest.raises(ValueError, match="-100" if fault == "early" else "roots"):
+                studio.make_project(*args)
+            assert not (batch / "pair.3mf").exists()
+        else:
+            assert studio.make_project(*args)["status"] == "sliced"
+        for item in records:
+            pose = item["orientation"]
+            assert pose["toolpaths_verified"] is (fault is None)
+            assert ("wall_continuity" in pose) is (fault is None)
 
 
 def test_interrupted_write_no_retry(service):

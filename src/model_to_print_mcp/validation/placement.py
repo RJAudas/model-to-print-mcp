@@ -10,15 +10,17 @@ from zipfile import BadZipFile, ZipFile
 
 from .sections import POSITION_TOLERANCE as EPS
 from .sections import instances, project_plates
+from .slice import SliceError, require_output
 from .toolpaths import layers
 
 
 class UnverifiedPlacement(ValueError):
     """A coordinate or identity failure must never trigger a seam retry."""
 
-    def __init__(self, number, message):
+    def __init__(self, number, message, names):
         super().__init__(message)
         self.number = str(number)
+        self.names = names
 
 
 def unverified(number, names, reason):
@@ -27,6 +29,7 @@ def unverified(number, names, reason):
         number,
         f"Plate {number or 'unknown'}, {parts}. Wall continuity unverified. {reason} "
         "Check the project and fresh slice together. No files were released.",
+        names,
     )
 
 
@@ -36,21 +39,39 @@ def checking(plate):
         yield
     except UnverifiedPlacement:
         raise
-    except (KeyError, IndexError, TypeError, ValueError, OSError, BadZipFile, ParseError) as exc:
+    except (
+        LookupError,
+        TypeError,
+        ValueError,
+        OSError,
+        BadZipFile,
+        ParseError,
+        ArithmeticError,
+    ) as exc:
         names = [o.get("name") for o in plate["objects"]]
-        reason = f"Missing slice data: {exc}." if isinstance(exc, KeyError) else str(exc)
+        if isinstance(exc, OSError):
+            reason = "Could not read Studio output."
+        else:
+            reason = f"Missing slice data: {exc}." if isinstance(exc, KeyError) else str(exc)
         raise unverified(plate["id"], names, reason) from exc
 
 
 def ordered_plates(expected, reported):
-    """Yield one plate at a time so a later metadata error cannot mask an earlier fault."""
+    """Match all reported IDs and object names without using positions or paths."""
     ids = Counter(n for n, _, _ in expected)
     plates = []
     for number, names, problem in expected:
         if problem:
             raise unverified(number, names, problem)
         matches = [p for p in reported if isinstance(p, dict) and str(p.get("id")) == number]
-        if not number or not number.isdecimal() or ids[number] != 1 or len(matches) != 1:
+        if (
+            not number
+            or not number.isascii()
+            or not number.isdecimal()
+            or number.startswith("0")
+            or ids[number] != 1
+            or len(matches) != 1
+        ):
             raise unverified(number, names, "Slice does not uniquely cover all project plates.")
         plate = matches[0]
         objects = plate.get("objects")
@@ -76,11 +97,7 @@ def ordered_plates(expected, reported):
         yield plate
     if not plates or len(plates) != len(reported):
         extra = next((p for p in reported if isinstance(p, dict) and p not in plates), {})
-        raise unverified(
-            extra.get("id"),
-            [o.get("name") for o in extra.get("objects") or [] if isinstance(o, dict)],
-            "Unexpected slice plate.",
-        )
+        raise unverified(extra.get("id"), [], "Unexpected slice plate.")
 
 
 def gcode_path(folder, plate):
@@ -114,13 +131,16 @@ def footprints(archive, plate):
     return boxes
 
 
-def slice_candidates(folder, expected):
-    """Prefer complete G-code matches. Keep a shared prefix only for diagnostics."""
+def slice_candidates(folder, expected, since, archive_path):
+    """Managed runs use the exact requested file. Offline runs may rename a slice."""
     best = -1
     paths = []
-    for path in folder.glob("*.3mf", case_sensitive=False):
+    stale = False
+    candidates = [archive_path] if archive_path else folder.glob("*.3mf", case_sensitive=False)
+    for path in candidates:
         matched = 0
         try:
+            require_output(path, "sliced 3MF", since)
             with ZipFile(path) as archive:
                 files = archive.namelist()
                 if not any(
@@ -131,10 +151,11 @@ def slice_candidates(folder, expected):
                 ):
                     continue  # Editable project, not a slice.
                 for number, _, _ in expected:
-                    if not number or not number.isdecimal():
-                        break
                     check_member(archive, folder / f"plate_{int(number)}.gcode")
                     matched += 1
+        except SliceError:
+            stale = True
+            continue
         except (KeyError, OSError, ValueError, BadZipFile):
             pass  # Never fall back to an archive-free slice after a mismatch.
         if matched > best:
@@ -142,6 +163,8 @@ def slice_candidates(folder, expected):
             paths = []
         if matched == best:
             paths.append(path)
+    if not paths and stale:
+        raise SliceError("Missing or stale sliced 3MF. Use a fresh slice.")
     return paths, best
 
 
@@ -270,7 +293,7 @@ def plate_origin(parts, folder, plate, boxes):
     return origin
 
 
-def placement_candidate(project, folder, plates, path, matched):
+def placement_candidate(project, folder, plates, path):
     """Finish each plate before reading the next. Never combine two archives."""
     result = []
     with ExitStack() as stack:
@@ -279,8 +302,6 @@ def placement_candidate(project, folder, plates, path, matched):
                 source = instances(project, plate)
                 boxes = None
                 if path is not None:
-                    if index >= matched:
-                        raise ValueError("Missing or mismatched embedded G-code.")
                     if index == 0:
                         archive = stack.enter_context(ZipFile(path))
                         assignments = list(project_plates(archive))
@@ -305,28 +326,65 @@ def placement_candidate(project, folder, plates, path, matched):
     return result
 
 
-def plate_origins(project, folder, reported, require_archive, validate=None):
-    reported = reported if isinstance(reported, list) else []
+def preflight(project, folder, reported, since, *, managed, archive_path=None):
+    """Require the complete manifest and all files before reading any toolpaths."""
     first = next((p for p in reported if isinstance(p, dict)), {})
     try:
         expected = list(project_plates(project))
     except (KeyError, BadZipFile, ParseError) as exc:
-        names = [o.get("name") for o in first.get("objects") or [] if isinstance(o, dict)]
-        raise unverified(first.get("id"), names, "Missing project plate metadata.") from exc
-    paths, matched = slice_candidates(folder, expected)
+        raise unverified(first.get("id"), [], "Missing project plate metadata.") from exc
+    plates = list(ordered_plates(expected, reported))
+    if archive_path:
+        with checking(plates[0]):
+            require_output(archive_path, "sliced 3MF", since)
+    for plate in plates:
+        with checking(plate):
+            require_output(gcode_path(folder, plate), "plate G-code", since)
+    for plate in plates:
+        with checking(plate):
+            if managed and plate.get("warning_message") != "":
+                raise SliceError("Missing warning status or a Studio plate warning.")
+            for obj in plate["objects"]:
+                box = obj.get("bbox")
+                if (
+                    not isinstance(box, dict)
+                    or not all(
+                        type(box.get(k)) in (int, float) and math.isfinite(box[k])
+                        for k in ("x", "y", "z", "width", "depth", "height")
+                    )
+                    or min(box["width"], box["depth"], box["height"]) <= 0
+                ):
+                    raise SliceError("Missing or invalid part bounds in the Studio report.")
+                if managed and (
+                    type(obj.get("triangle_count")) is not int or obj["triangle_count"] <= 0
+                ):
+                    raise SliceError("Missing or invalid Studio triangle count.")
+    return expected, plates
+
+
+def plate_origins(project, folder, reported, require_archive, validate, since, archive_path):
+    expected, ordered = preflight(
+        project, folder, reported, since, managed=validate is not None, archive_path=archive_path
+    )
+    try:
+        paths, matched = slice_candidates(folder, expected, since, archive_path)
+    except SliceError as exc:
+        number, names, _ = expected[0]
+        raise unverified(number, names, str(exc)) from exc
+    if paths and matched < len(expected):
+        number, names, _ = expected[matched]
+        raise unverified(number, names, "Missing or mismatched embedded G-code.")
     if not paths:
-        if require_archive or sum(number is not None for number, _, _ in expected) != 1:
-            number, names, problem = next(iter(expected), (None, [], None))
-            raise unverified(number, names, problem or "Missing matching sliced 3MF.")
+        if archive_path or require_archive or len(expected) != 1:
+            number, names, _ = expected[0]
+            raise unverified(number, names, "Missing matching sliced 3MF.")
         paths = [None]
     match = None
     failures = []
     for path in paths:
-        plates = ordered_plates(expected, reported)
-        if validate:
-            plates = validate(plates)
+        plates = validate(ordered) if validate else ordered
         try:
-            candidate = placement_candidate(project, folder, plates, path, matched)
+            candidate = placement_candidate(project, folder, plates, path)
         except UnverifiedPlacement as exc:
             failures.append(exc)
             continue

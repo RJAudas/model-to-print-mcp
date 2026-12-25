@@ -210,12 +210,18 @@ def test_complete_build_membership_is_required(tmp_path, fault):
     with ZipFile(p, "w") as z:
         for name, data in files.items():
             z.writestr(name, data)
+    # Model a fresh run of the edited project, leaving the membership fault intact.
+    for output in tmp_path.iterdir():
+        if output != p:
+            output.touch()
     with pytest.raises(UnverifiedPlacement, match="part-.*unverified.*(instance|Duplicate)"):
         verify_walls(p, tmp_path)
 
 
 @pytest.mark.parametrize("second", ["report", "archive", "gcode"])
-def test_first_placement_failure_precedes_later_missing_data(tmp_path, second):
+def test_coverage_precedes_geometry_then_first_placement_failure_wins(
+    tmp_path, second, monkeypatch
+):
     p = project(tmp_path, 2)
 
     def omit_second(files):
@@ -230,7 +236,17 @@ def test_first_placement_failure_precedes_later_missing_data(tmp_path, second):
         result.write_text(json.dumps(data))
     elif second == "gcode":
         (tmp_path / "plate_2.gcode").unlink()
-    with pytest.raises(UnverifiedPlacement, match="Plate 1, angle.*Conflicting"):
+    if second == "archive":
+        expected = "Plate 1, angle.*Conflicting"
+    else:
+
+        def unexpected(*args):
+            pytest.fail("Incomplete slice reached dimensions or paths")
+
+        monkeypatch.setattr("model_to_print_mcp.validation.placement.instances", unexpected)
+        monkeypatch.setattr("model_to_print_mcp.validation.placement.check_member", unexpected)
+        expected = "Plate 2, angle.*" + ("project plates" if second == "report" else "G-code")
+    with pytest.raises(UnverifiedPlacement, match=expected):
         verify_walls(p, tmp_path)
 
 

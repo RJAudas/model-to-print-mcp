@@ -57,6 +57,10 @@ Trace a reusable tool result to a design decision and verify the resulting geome
 
 ## Slicer check
 
+For [issue #27](https://github.com/RJAudas/model-to-print-mcp/issues/27), run `uv run --locked pytest -q tests/unit/test_slice.py tests/unit/test_policy.py tests/unit/test_walls.py`. The tests replay Studio reports with codes −100 and −18, including a zero layer height and no plate list. They also simulate launch failures, stale files and incomplete batches. Expect a refusal at the failed step, no released batch or prior verification, private diagnostics after staging cleanup and a successful fresh run.
+
+For authorized session UAT, include the [selected part and slide requests, C1 and C2](../.agents/skills/test-model-to-print/references/cases.md). Separately repeat the selected part request with a disposable test slicer reporting a rejection. Verify the failed step and code, no private data in the response, no additional launch and no output. Restore the working test configuration and repeat in a fresh session.
+
 With the default Studio environment above, run `uv run --locked python tests/studio_bends.py`. The straight L, laterally sloped L and rounded inside corner each require two walls on 20 layers. The thin control must be refused. The live test also compares a plain bracket without an inside turn with an explicitly marked exterior turn. The unit fixtures check missing layers and plates, separation of labels, both extrusion directions and interruptions on the first and last layers.
 
 The project regression starts with a 3MF whose process value says Arachne but whose desktop override list is empty. Verify conversion preserves the other settings groups and records the requested process keys. Open the final editable file in Bambu Studio and confirm Arachne in the global Quality dropdown without changing the setting.

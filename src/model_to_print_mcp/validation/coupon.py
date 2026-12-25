@@ -8,6 +8,8 @@ from collections import defaultdict
 from itertools import pairwise
 from pathlib import Path
 
+from .slice import SliceError, read_report, require_output
+
 # Coordinates from the demo section, relative to the middle of the lower edge.
 # Each pair of short cuts samples the mating wall before and after the bend.
 # (fixed coordinate index, location, min/max of the other coordinate)
@@ -88,15 +90,32 @@ def crosses_bend(points, cuts):
     return any(abs(a - b) <= 4.5 for a in hits[0] for b in hits[1])
 
 
-def check(folder):
-    result = json.loads((folder / "result.json").read_text(encoding="utf8"))
-    (plate,) = result["sliced_plates"]
+def check(folder, *, since=0):
+    result = read_report(folder, since)
+    plates = result["sliced_plates"]
+    if len(plates) != 1 or not isinstance(plates[0], dict) or str(plates[0].get("id")) != "1":
+        raise SliceError("Expected reference plate 1 only.")
+    plate = plates[0]
     if (
-        result["return_code"]
-        or plate["warning_message"]
+        plate.get("warning_message") != ""
+        or not isinstance(plate.get("objects"), list)
+        or len(plate["objects"]) != 2
+        or not isinstance(plate.get("feature_type_times"), dict)
         or not math.isclose(result["layer_height"], 0.2, abs_tol=1e-6)
     ):
-        raise ValueError("Review the slice and use 0.20 mm layers.")
+        raise SliceError("Review the reference plate and use 0.20 mm layers.")
+    written = require_output(folder / "plate_1.gcode", "reference plate G-code", since)
+    if not since:
+        # Studio writes its completion report after the plate file. There is
+        # no project timestamp or managed launch boundary in the offline CLI.
+        require_output(folder / "result.json", "reference plate report", written)
+    try:
+        return check_paths(folder, plate)
+    except (OSError, LookupError, TypeError, ArithmeticError, UnicodeError):
+        raise SliceError("Incomplete reference plate data.") from None
+
+
+def check_paths(folder, plate):
     if any(k.startswith("Support") and v for k, v in plate["feature_type_times"].items()):
         raise ValueError("Unexpected support paths on the reference plate.")
     boxes = sorted((o["bbox"] for o in plate["objects"]), key=lambda b: b["height"])
@@ -105,7 +124,11 @@ def check(folder):
         boxes, [("carriage", (14, 6.5, 10)), ("rail", (16, 6, 36))], strict=True
     ):
         actual = (box["width"], box["depth"], box["height"])
-        if math.dist(actual, xyz) > 0.001 or abs(box["z"]) > 0.001:
+        if (
+            not all(math.isfinite(box[k]) for k in ("x", "y", "z", "width", "depth", "height"))
+            or math.dist(actual, xyz) > 0.001
+            or abs(box["z"]) > 0.001
+        ):
             raise ValueError("Expected full-size, upright, unrotated demo meshes on the bed.")
         parts[role] = (box["x"] + xyz[0] / 2, box["y"], round(xyz[2] / 0.2))
     hits = defaultdict(set)
@@ -133,7 +156,10 @@ def main():
     parser.add_argument(
         "folder", type=Path, help="Trusted CLI folder with result.json and plate_1.gcode"
     )
-    missing = check(parser.parse_args().folder)
+    try:
+        missing = check(parser.parse_args().folder)
+    except ValueError as exc:
+        parser.exit(1, f"Reference check failed. {exc}\n")
     if missing:
         raise SystemExit("Missing continuous bends by layer\n" + json.dumps(missing))
     print("Both inner and outer walls turn at both roots on all 50 carriage and 180 rail layers.")
