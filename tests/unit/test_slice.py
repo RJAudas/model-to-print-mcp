@@ -111,6 +111,9 @@ def test_full_coupon_and_plate_coverage(tmp_path):
         (tmp_path / "result.json").write_text(json.dumps(data))
         if plates == [plate]:
             assert coupon.check(tmp_path) == {}
+            os.utime(tmp_path / "result.json", (100000, 100000))
+            with pytest.raises(ValueError, match="stale"):
+                coupon.check(tmp_path)
         else:
             with pytest.raises(ValueError, match="plate"):
                 coupon.check(tmp_path)

@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from .process import SETTINGS, _settings, prepare, prepare_project
 from .settings import setting
-from .studio_run import attempt, load_profiles, run, valid_height
+from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
 from .validation.coupon import check
 from .validation.placement import check_member, checking, gcode_path, preflight
 from .validation.slice import SliceError, read_report, require_output
@@ -75,7 +75,7 @@ def validate_slice(folder, records, plates):
             with checking(plate):
                 item = pending.pop(obj["name"], None)
                 if item is None or obj["triangle_count"] != item["triangles"]:
-                    raise ValueError("Unexpected or repaired part in the slice.")
+                    raise SliceError("Unexpected or repaired part in the slice.")
                 box = obj["bbox"]
                 x, y, z = item["dimensions_mm"]
                 # Studio can rotate the arrangement on the bed. It must keep Z.
@@ -94,9 +94,7 @@ def prepare_copy(work, source, inputs, reference, rear_seam):
     candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
     prepare_project(source, candidate, coupon=reference, rear_seam=rear_seam)
     with ZipFile(candidate) as z:
-        raw = z.read(SETTINGS)
-        (work / "project.json").write_bytes(raw)
-        settings = json.loads(raw)
+        settings = json.loads(z.read(SETTINGS))
         if (
             settings.get("printer_settings_id") != inputs["machine"]["name"]
             or settings.get("print_settings_id") != inputs["process"]["name"]
@@ -185,7 +183,12 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         path = draft / "draft.3mf"
         require_output(path, "draft 3MF", since)
         with ZipFile(path) as archive:
-            _, plates = preflight(archive, draft, result["sliced_plates"], since)
+            (draft / "project.json").write_bytes(archive.read(SETTINGS))
+            _, plates = preflight(archive, draft, result["sliced_plates"], since, managed=True)
+            embedded = [n for n in archive.namelist() if n.endswith((".gcode", ".bgcode"))]
+            expected = [f"Metadata/{gcode_path(draft, p).name}" for p in plates]
+            if sorted(embedded) != sorted(expected):
+                raise SliceError("Unexpected or missing draft plate G-code.")
             model = ET.fromstring(archive.read("3D/3dmodel.model"))
             if len(model.findall("{*}build/{*}item")) != len(files):
                 raise SliceError("Incomplete 3MF.")
@@ -197,10 +200,11 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
         editable(path, source)
         candidate, settings = prepare_copy(work, source, inputs, reference, False)
 
-    def inspect_copy(name, candidate):
+    def inspect_copy(name, candidate, settings):
         if before_slice is not None:
             before_slice()
         with attempt(work, name, records) as (test, since):
+            (test / "project.json").write_text(json.dumps(settings), encoding="utf8")
             run(
                 studio,
                 work,
@@ -229,14 +233,15 @@ def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice
 
     adjusted = False
     try:
-        reports, by_name = inspect_copy("reopen", candidate)
+        reports, by_name = inspect_copy("reopen", candidate, settings)
     except InterruptedWall:
         if reference or profile.get("seam_position") == "back":
             raise
         # Try once on a fresh private copy. All plates must pass together.
         adjusted = True
-        candidate, settings = prepare_copy(work, source, inputs, reference, True)
-        reports, by_name = inspect_copy("rear", candidate)
+        with stage_errors(work, "rear preparation", records):
+            candidate, settings = prepare_copy(work, source, inputs, reference, True)
+        reports, by_name = inspect_copy("rear", candidate, settings)
     for item in records:
         report = by_name[Path(item["path"]).name]
         pose = item["orientation"]

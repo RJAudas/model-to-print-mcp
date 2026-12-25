@@ -87,7 +87,7 @@ uv run python -m model_to_print_mcp.validation.walls checked.3mf $out
 
 The command finds the sliced 3MF automatically. Multiple plates require exactly one archive that matches every plate, the positioned model and the external G-code byte for byte. If the evidence is missing or ambiguous, rerun Studio into a fresh folder. Do not edit the report. A single plate without a sliced archive can pass only if independent measurements confirm zero shift on both axes. Configured MCP exports always create a private sliced archive for each verification attempt.
 
-The offline wall check rejects evidence older than the editable project. The reference checker below only receives the slice folder. Neither command can establish when an external Studio process ran or distinguish a complete older run of an unchanged project. Use a new empty folder for each run and check the process exit before starting either command.
+The offline wall check rejects evidence older than the editable project. The reference checker below only receives the slice folder and rejects a completion report older than the plate G-code. Neither command can establish when an external Studio process ran or distinguish a complete older run of an unchanged project. Use a new empty folder for each run and check the process exit before starting either command.
 
 The optional `--bends marks.json` file uses the same format keyed by Studio object names. This standalone command checks paths only. Verify Arachne and the saved overrides separately. The original reference checker below remains a second independent test for the exact coupon.
 

@@ -662,11 +662,16 @@ def test_live_binding_before_every_slice(
         ("rear", -18),
         ("draft", "exit"),
         ("reopen", "rejected_exit"),
+        ("draft", "stale_exit"),
         ("draft", "timeout"),
         ("draft", "missing"),
         ("draft", "incomplete"),
         ("draft", "no_dimensions"),
         ("reopen", "no_dimensions"),
+        ("draft", "no_x"),
+        ("reopen", "nan_y"),
+        ("reopen", "missing_triangles"),
+        ("draft", "extra_gcode"),
         ("reopen", "malformed"),
         ("draft", "stale_report"),
         ("reopen", "stale_archive"),
@@ -701,7 +706,32 @@ def test_studio_attempt_failure(service, tmp_path, monkeypatch, two_plate_studio
         if cwd.name == stage:
             report = cwd / "result.json"
             data = json.loads(report.read_bytes())
-            if isinstance(fault, int) or fault in ("rejected_exit", "storage_error"):
+            if fault in ("no_dimensions", "no_x", "nan_y", "missing_triangles"):
+
+                def unexpected(*args):
+                    pytest.fail("Incomplete report reached path or dimension checks")
+
+                monkeypatch.setattr("model_to_print_mcp.studio.check_member", unexpected)
+                monkeypatch.setattr("model_to_print_mcp.studio.validate_slice", unexpected)
+                monkeypatch.setattr(
+                    "model_to_print_mcp.validation.placement.check_member", unexpected
+                )
+                monkeypatch.setattr("model_to_print_mcp.validation.placement.instances", unexpected)
+                obj = data["sliced_plates"][-1]["objects"][0]
+                if fault == "no_dimensions":
+                    del obj["bbox"]
+                elif fault == "no_x":
+                    del obj["bbox"]["x"]
+                elif fault == "nan_y":
+                    obj["bbox"]["y"] = float("nan")
+                else:
+                    del obj["triangle_count"]
+                report.write_text(json.dumps(data))
+            elif isinstance(fault, int) or fault in (
+                "rejected_exit",
+                "storage_error",
+                "stale_exit",
+            ):
                 code = fault if isinstance(fault, int) else -100
                 report.write_text(
                     json.dumps(
@@ -712,8 +742,10 @@ def test_studio_attempt_failure(service, tmp_path, monkeypatch, two_plate_studio
                         }
                     )
                 )
-                if fault == "rejected_exit":
+                if fault in ("rejected_exit", "stale_exit"):
                     status = 7
+                if fault == "stale_exit":
+                    os.utime(report, (100000, 100000))
                 if fault == "storage_error":
                     (service.state / "studio-failures").touch()
             elif fault == "exit":
@@ -725,9 +757,9 @@ def test_studio_attempt_failure(service, tmp_path, monkeypatch, two_plate_studio
             elif fault == "incomplete":
                 data["sliced_plates"].pop()
                 report.write_text(json.dumps(data))
-            elif fault == "no_dimensions":
-                del data["sliced_plates"][-1]["objects"][0]["bbox"]
-                report.write_text(json.dumps(data))
+            elif fault == "extra_gcode":
+                with ZipFile(archive, "a") as z:
+                    z.writestr("Metadata/plate_3.gcode", b"extra")
             elif fault == "malformed":
                 report.write_text("[")
             elif fault in ("stale_archive", "corrupt_archive"):
@@ -785,6 +817,35 @@ def test_studio_attempt_failure(service, tmp_path, monkeypatch, two_plate_studio
         assert data["error_string"] == private and str(data["return_code"]) in error
     if fault in ("exit", "rejected_exit"):
         assert "7" in error and "7" in (failure / "status.txt").read_text()
+    if fault == "stale_exit":
+        assert "7" in error and "-100" not in error
+        assert "-100" not in (failure / "status.txt").read_text()
+        assert json.loads((failure / "result.json").read_bytes())["return_code"] == -100
+
+
+def test_rear_preparation_refuses_privately(service, tmp_path, monkeypatch, two_plate_studio):
+    attempts = []
+
+    def simulate(studio, work, output, args, deadline):
+        attempts.append(output.name)
+        p = project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        else:
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+            companion(p, studio=True)
+            (work / "rear.3mf").touch()
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    with pytest.raises(ValueError, match="rear") as failed:
+        run(service.export(job(service), "pair"))
+    assert str(tmp_path) not in str(failed.value)
+    assert attempts == ["draft", "reopen"]
+    assert not list((tmp_path / "out").iterdir())
+    (failure,) = (service.state / "studio-failures").iterdir()
+    assert "rear" in (failure / "status.txt").read_text()
+    assert (failure / "process.json").is_file()
+    assert not (failure / "result.json").exists()
 
 
 @pytest.mark.parametrize("kind", ["machine", "process", "filament"])

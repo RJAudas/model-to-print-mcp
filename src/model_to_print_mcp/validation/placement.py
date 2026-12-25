@@ -326,7 +326,7 @@ def placement_candidate(project, folder, plates, path):
     return result
 
 
-def preflight(project, folder, reported, since):
+def preflight(project, folder, reported, since, *, managed, archive_path=None):
     """Require the complete manifest and all files before reading any toolpaths."""
     first = next((p for p in reported if isinstance(p, dict)), {})
     try:
@@ -334,14 +334,38 @@ def preflight(project, folder, reported, since):
     except (KeyError, BadZipFile, ParseError) as exc:
         raise unverified(first.get("id"), [], "Missing project plate metadata.") from exc
     plates = list(ordered_plates(expected, reported))
+    if archive_path:
+        with checking(plates[0]):
+            require_output(archive_path, "sliced 3MF", since)
     for plate in plates:
         with checking(plate):
             require_output(gcode_path(folder, plate), "plate G-code", since)
+    for plate in plates:
+        with checking(plate):
+            if managed and plate.get("warning_message") != "":
+                raise SliceError("Missing warning status or a Studio plate warning.")
+            for obj in plate["objects"]:
+                box = obj.get("bbox")
+                if (
+                    not isinstance(box, dict)
+                    or not all(
+                        type(box.get(k)) in (int, float) and math.isfinite(box[k])
+                        for k in ("x", "y", "z", "width", "depth", "height")
+                    )
+                    or min(box["width"], box["depth"], box["height"]) <= 0
+                ):
+                    raise SliceError("Missing or invalid part bounds in the Studio report.")
+                if managed and (
+                    type(obj.get("triangle_count")) is not int or obj["triangle_count"] <= 0
+                ):
+                    raise SliceError("Missing or invalid Studio triangle count.")
     return expected, plates
 
 
 def plate_origins(project, folder, reported, require_archive, validate, since, archive_path):
-    expected, ordered = preflight(project, folder, reported, since)
+    expected, ordered = preflight(
+        project, folder, reported, since, managed=validate is not None, archive_path=archive_path
+    )
     try:
         paths, matched = slice_candidates(folder, expected, since, archive_path)
     except SliceError as exc:

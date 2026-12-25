@@ -14,7 +14,7 @@ from zlib import error as CompressionError
 
 from .settings import state_directory
 from .validation.placement import UnverifiedPlacement, unverified
-from .validation.slice import SliceError, positive_height
+from .validation.slice import SliceError, positive_height, require_output
 from .validation.walls import InterruptedWall
 
 
@@ -67,6 +67,7 @@ def run(studio, work, output, args, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise SliceError("Studio exceeded its slice budget.")
+    since = output.stat().st_mtime_ns
     try:
         with (output / "stdout.log").open("xb") as out, (output / "stderr.log").open("xb") as err:
             result = subprocess.run(
@@ -100,6 +101,7 @@ def run(studio, work, output, args, deadline):
             status -= 2**32
         reason = f"Studio exited with status {status}."
         try:
+            require_output(output / "result.json", "Studio report", since)
             data = json.loads((output / "result.json").read_bytes())
             code = data.get("return_code") if isinstance(data, dict) else None
             if type(code) is int and code and code != status:
@@ -121,8 +123,8 @@ def keep_failure(work, output, reason):
         reason = status.read_text(encoding="utf8") + "\n" + reason
     (failure / "status.txt").write_text(reason, encoding="utf8")
     for folder, names in (
-        (output, ("stdout.log", "stderr.log", "result.json")),
-        (work, ("machine.json", "process.json", "filament.json", "project.json")),
+        (output, ("stdout.log", "stderr.log", "result.json", "project.json")),
+        (work, ("machine.json", "process.json", "filament.json")),
     ):
         for name in names:
             source = folder / name
@@ -132,11 +134,17 @@ def keep_failure(work, output, reason):
 
 @contextmanager
 def attempt(work, stage, records):
-    output = work / stage
-    try:
+    with stage_errors(work, stage, records) as output:
         output.mkdir()
         # Read the file system's clock before Studio creates any outputs.
         yield output, output.stat().st_mtime_ns
+
+
+@contextmanager
+def stage_errors(work, stage, records):
+    output = work / stage
+    try:
+        yield output
     except InterruptedWall:
         raise  # Only this result can trigger a seam retry.
     except (
@@ -159,7 +167,7 @@ def attempt(work, stage, records):
         )
         message = f"Studio {stage} failed. {reason}"
         try:
-            keep_failure(work, output, message)
+            keep_failure(work, output, f"{message}\n{type(exc).__name__}: {exc}")
         except (OSError, ValueError):
             message += " Could not save private diagnostics."
         if isinstance(exc, UnverifiedPlacement):

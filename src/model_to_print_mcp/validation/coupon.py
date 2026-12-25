@@ -104,7 +104,11 @@ def check(folder, *, since=0):
         or not math.isclose(result["layer_height"], 0.2, abs_tol=1e-6)
     ):
         raise SliceError("Review the reference plate and use 0.20 mm layers.")
-    require_output(folder / "plate_1.gcode", "reference plate G-code", since)
+    written = require_output(folder / "plate_1.gcode", "reference plate G-code", since)
+    if not since:
+        # Studio writes its completion report after the plate file. There is
+        # no project timestamp or managed launch boundary in the offline CLI.
+        require_output(folder / "result.json", "reference plate report", written)
     try:
         return check_paths(folder, plate)
     except (OSError, LookupError, TypeError, ArithmeticError, UnicodeError):

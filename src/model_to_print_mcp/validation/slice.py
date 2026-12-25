@@ -12,7 +12,7 @@ def require_output(path, label, since):
     try:
         info = path.stat()
         if path.is_file() and not path.is_symlink() and info.st_size and info.st_mtime_ns >= since:
-            return
+            return info.st_mtime_ns
     except OSError:
         pass
     raise SliceError(f"Missing, empty or stale {label}. Use fresh Studio output.")
