@@ -34,7 +34,7 @@ Use `create_dovetail_slide` only for a new dovetail matching the generator's pro
 
 ## Finish safely
 
-On a failed or incomplete test, name the affected parts, show the measurement and explain what to recheck. A refused motion retry also invalidates the earlier pass. Resolve it before asking for approval. After edits, inspect again and repeat all required checks with the original obstacles, both travel extents and step. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
+On a failed or incomplete test, name the affected parts, show the measurement and explain what to recheck. A failed sweep or a mismatch with the recorded motion invalidates the earlier pass. Schema errors leave the job untouched. Resolve errors before asking for approval. After edits, inspect again and repeat all required checks with the original obstacles, both travel extents and step. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
 
 Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
 

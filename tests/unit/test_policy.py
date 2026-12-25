@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from wall_case import companion, gcode, project
 
 from model_to_print_mcp.lab import program, unpack, validate_schema
@@ -330,6 +331,12 @@ def test_two_sided_review_and_reconnect(service, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="motion check"):
         run(fresh.export(key, "partial", approved_revision=first))
     offsets[0] = -1.5
+    offsets[2:4] = [False, True]
+    with pytest.raises(ValueError, match="Missing motion sample"):
+        run(fresh.sample(key, **args, reverse_mm=1.5))
+    with pytest.raises(ValueError, match="motion check"):
+        run(fresh.export(key, "malformed", approved_revision=first))
+    offsets[2:4] = [0, 1]
     current = run(fresh.sample(key, **args, reverse_mm=1.5))["review"]["revision"]
     with pytest.raises(ValueError, match="approval"):
         run(fresh.export(key, "old", approved_revision=first))
@@ -362,6 +369,43 @@ def test_reverse_extent_counts_against_budget(service):
         # Exactly 512 comparisons must reach the worker, which returns only three samples.
         run(service.sample(key, **args, reverse_mm=5))
     assert service.lab.calls.count("motion") == 1
+
+
+def test_decimal_steps_use_distinct_endpoints(service, monkeypatch):
+    original = service.lab.call
+
+    async def full_budget(action, **kw):
+        if action != "motion":
+            return await original(action, **kw)
+        return {
+            "parts": {k: service.lab.parts[k] for k in kw["expected"]},
+            "samples": [{"mm": i * 3 / 10, "overlap_mm3": {"2": 0}} for i in range(-7, 505)],
+            "passed": True,
+            "first_blocked_mm": None,
+            "inconclusive_mm": [],
+        }
+
+    monkeypatch.setattr(service.lab, "call", full_budget)
+    key = job(service)
+    args = {"moving": "1", "fixed": ["2"], "axis": "X", "reverse_mm": 2.1, "step_mm": 0.3}
+    with pytest.raises(ValueError, match="512"):
+        run(service.sample(key, **args, travel_mm=151.21))
+    assert run(service.sample(key, **args, travel_mm=151.2))["passed"]
+
+
+def test_motion_argument_error_vs_refused_retry(service, monkeypatch):
+    monkeypatch.setattr("model_to_print_mcp.server.session", lambda ctx: service)
+    service.lab.fail_motion = False
+    key = run(service.check("test", ["1", "2"], review_required=True))["job_id"]
+    revision = sample(service, key)["review"]["revision"]
+    args = {"job_id": key, "moving": "1", "fixed": ["2", "3"], "travel_mm": 2}
+    with pytest.raises(ToolError, match="reverse_mm"):
+        run(mcp.call_tool("sample_linear_motion", {**args, "reverse_mm": -1}))
+    assert run(service.export(key, "same", approved_revision=revision))["files"]
+    with pytest.raises(ToolError, match="original motion"):
+        run(mcp.call_tool("sample_linear_motion", {**args, "reverse_mm": 1}))
+    with pytest.raises(ValueError, match="motion check"):
+        run(service.export(key, "mismatch", approved_revision=revision))
 
 
 def test_rename_preserves_motion_requirements(service, tmp_path, monkeypatch):

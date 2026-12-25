@@ -140,8 +140,9 @@ async def sample_linear_motion(
     and the per-obstacle overlap_mm3 samples to locate interference before revising
     a part. Rechecks must preserve the mover, obstacles, axis, both extents and step,
     even after a new mesh check. This tests sampled translation only, not screw
-    motion, continuous gaps or physical fit. A refused or failed check invalidates
-    the pass. Each pass replaces the review revision. If review was requested,
+    motion, continuous gaps or physical fit. Schema errors never reach the job.
+    A failed sweep or journal mismatch invalidates the pass. Resolve errors before
+    review. Each pass replaces the review revision. If review was requested,
     present only the final passing revision and use it directly after approval.
     """
     service = session(ctx)

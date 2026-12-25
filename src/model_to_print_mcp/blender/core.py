@@ -8,6 +8,7 @@ import os
 import time
 import uuid
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 
 import bmesh
@@ -366,8 +367,10 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
     reports, shapes = snapshot(ids, expected)
     if not all(r["passed"] for r in reports.values()):
         raise ValueError("Each obstacle must also be a closed valid mesh.")
-    backward = math.ceil(reverse_mm / step_mm)
-    forward = math.ceil(travel_mm / step_mm)
+    # Count the stated decimal steps. Binary division can put 2.1 / 0.3 just above 7.
+    step = Decimal(str(step_mm))
+    backward = math.ceil(Decimal(str(reverse_mm)) / step)
+    forward = math.ceil(Decimal(str(travel_mm)) / step)
     if (backward + forward + 1) * len(fixed) > 512:
         raise ValueError("Reduce the work to 512 or fewer pair comparisons.")
     vector = Vector((0, 0, 0))
@@ -385,7 +388,7 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0):
             elif i == forward:
                 distance = travel_mm
             else:
-                distance = i * step_mm
+                distance = float(i * step)
             objects[moving].location = vector * distance
             volumes = {}
             for obstacle in fixed:

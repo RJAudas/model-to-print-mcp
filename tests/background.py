@@ -132,6 +132,8 @@ def slide(target, temp):
     assert both["parts"] == clean["parts"]
     partial = sweep(target, cap, [rail], **full, step_mm=4)
     assert [s["mm"] for s in partial["samples"]] == [-5, -4, 0, 4, 8, 12, 16, 20, 21]
+    decimal = sweep(target, cap, [rail], reverse_mm=2.1, travel_mm=151.2, step_mm=0.3)
+    assert [s["mm"] for s in decimal["samples"]] == [i * 3 / 10 for i in range(-7, 505)]
     rejects(
         "motion",
         target=target,

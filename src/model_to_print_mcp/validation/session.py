@@ -6,6 +6,7 @@ import math
 import os
 import re
 from contextlib import asynccontextmanager, contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -250,9 +251,10 @@ class Session:
 
         reverse = request.get("reverse_mm", 0)
         require(0 <= reverse <= 10000, "Invalid reverse distance.")
-        step = request["step_mm"]
-        backward = math.ceil(reverse / step)
-        forward = math.ceil(request["travel_mm"] / step)
+        # Match Blender's decimal grid without counting a rounded endpoint twice.
+        step = Decimal(str(request["step_mm"]))
+        backward = math.ceil(Decimal(str(reverse)) / step)
+        forward = math.ceil(Decimal(str(request["travel_mm"])) / step)
         count = backward + forward + 1
         require(count * len(fixed) <= 512, "At most 512 part comparisons per request.")
         # Save obligations before geometry evaluation, which itself can disconnect.
@@ -297,13 +299,15 @@ class Session:
         clear = True
         for i, sample in enumerate(samples, start=-backward):
             volumes = sample["overlap_mm3"]
-            distance = i * step
+            distance = float(i * step)
             if i == -backward:
                 distance = -reverse
             elif i == forward:
                 distance = request["travel_mm"]
             require(
-                set(volumes) == set(fixed) and sample["mm"] == distance,
+                set(volumes) == set(fixed)
+                and type(sample["mm"]) in (float, int)
+                and sample["mm"] == distance,
                 "Missing motion sample or obstacle.",
             )
             for v in volumes.values():
