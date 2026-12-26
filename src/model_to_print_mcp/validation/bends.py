@@ -6,6 +6,8 @@ from itertools import pairwise
 
 from .sections import POSITION_TOLERANCE
 
+WALL_SEPARATION = 0.35  # Nozzle diameters between independent wall paths.
+
 
 def unit(vector):
     if abs(vector) < 1e-6:
@@ -195,6 +197,53 @@ def surface_paths(run, bend, diameter, *, perimeter=None):
             yield depths
 
 
+def simple_contour(ring, perimeter, diameter):
+    """Exclude joined laps, including returns to the interior of another edge."""
+    if len(ring) < 4 or len(set(ring[:-1])) != len(ring) - 1:
+        return False
+    # Check nearby edges in X order. Retain distance along the ring so small
+    # consecutive moves and the two sides of the seam are not separate laps.
+    clearance = WALL_SEPARATION * diameter
+    edges = []
+    distance = 0
+    for a, b in pairwise(ring):
+        edges.append((min(a.real, b.real), max(a.real, b.real), a, b, distance))
+        distance += abs(b - a)
+
+    def revisits_edge(p, at, a, b, offset):
+        t = min(1, max(0, ((p - a) / (b - a)).real))
+        separation = abs(p - (a + t * (b - a)))
+        travel = abs(math.remainder(at - offset - t * abs(b - a), perimeter))
+        # Within a nozzle length, fine subdivisions can be close together.
+        # Farther round the contour, require the same separation as two walls.
+        if travel > diameter:
+            return separation < clearance
+        return separation < POSITION_TOLERANCE < travel
+
+    active = []
+    for left, right, a, b, start in sorted(edges, key=lambda edge: edge[0]):
+        active = [edge for edge in active if edge[0] + clearance >= left]
+        for _, c, d, offset in active:
+            if max(a.imag, b.imag) + clearance < min(c.imag, d.imag) or (
+                max(c.imag, d.imag) + clearance < min(a.imag, b.imag)
+            ):
+                continue
+            if (
+                revisits_edge(a, start, c, d, offset)
+                or revisits_edge(b, start + abs(b - a), c, d, offset)
+                or revisits_edge(c, offset, a, b, start)
+                or revisits_edge(d, offset + abs(d - c), a, b, start)
+            ):
+                return False
+            # Two long moves can cross without any close endpoints.
+            if ((c - a) / (b - a)).imag * ((d - a) / (b - a)).imag < 0 and (
+                ((a - c) / (d - c)).imag * ((b - c) / (d - c)).imag < 0
+            ):
+                return False
+        active.append((right, a, b, start))
+    return True
+
+
 def single_outer_trace(segments, bend, diameter):
     """Identify a repeated outer contour only to diagnose an absent inner wall."""
     if not segments or any(a[1] != b[0] for a, b in pairwise(segments)):
@@ -203,7 +252,11 @@ def single_outer_trace(segments, bend, diameter):
     gap = abs(trace[-1] - trace[0])
     if gap > diameter:
         return False
-    perimeter = gap + sum(abs(b - a) for a, b in pairwise(trace))
+    # Close a small seam for the shape check only. Gate hits must be extruded.
+    ring = trace + [trace[0]] if gap else trace
+    perimeter = sum(abs(b - a) for a, b in pairwise(ring))
+    if not simple_contour(ring, perimeter, diameter):
+        return False
     return any(surface_paths(trace, bend, diameter, perimeter=perimeter))
 
 
@@ -219,6 +272,7 @@ def continuous(bend, runs, diameter):
         return "missing continuous outer wall"
     if not inner:
         return "missing continuous inner wall"
-    if not any(all(y - x >= 0.35 * diameter for x, y in zip(a, b)) for a in outer for b in inner):
+    separation = WALL_SEPARATION * diameter
+    if not any(all(y - x >= separation for x, y in zip(a, b)) for a in outer for b in inner):
         return "wall paths overlap or cross"
     return None

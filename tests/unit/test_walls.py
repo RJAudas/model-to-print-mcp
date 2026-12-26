@@ -100,6 +100,59 @@ def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
         verify_walls(p, tmp_path, {"angle": [MARK]})
 
 
+def inherited_trace(tmp_path, points):
+    p = project(tmp_path)
+    blocks = inherited_layer()
+    blocks[2] = blocks[2].split("; FEATURE: Outer wall")[0]
+    for i, (x, y) in enumerate(points):
+        blocks[2] += f"G1 X{x} Y{y}" + (" E.2\n" if i else "\n")
+    (tmp_path / "plate_1.gcode").write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    return p
+
+
+OUTER = [(10.2, 31.8), (10.2, 20.2), (25.8, 20.2), (25.8, 22.8), (12.8, 22.8), (12.8, 31.8)]
+INNER = [(10.6, 31.4), (10.6, 20.6), (25.4, 20.6), (25.4, 22.4), (12.4, 22.4), (12.4, 31.4)]
+
+
+@pytest.mark.parametrize(
+    "trace",
+    [
+        OUTER + [OUTER[0]] + INNER + [INNER[0], OUTER[0]],
+        # Almost complete laps in opposite directions, with no repeated vertices.
+        OUTER + [(10.26, 31.8), (10.66, 31.4)] + INNER[::-1] + [OUTER[0]],
+        # Touch and cross the interior of the first edge away from the tested bend.
+        OUTER + [(10.2, 31.2), (10.7, 31.6), OUTER[0]],
+        OUTER + [(9.9, 31.2), (10.7, 31.6), OUTER[0]],
+        OUTER + [(11.0, 31.8), (11.5, 31.8), OUTER[0]],
+    ],
+    ids=["joined", "narrow return", "touch", "cross", "backtrack"],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+def test_compound_inherited_trace_is_unverified(tmp_path, trace, reverse):
+    p = inherited_trace(tmp_path, trace[::-1] if reverse else trace)
+    with pytest.raises(SliceError) as error:
+        verify_walls(p, tmp_path, {"angle": [MARK]})
+    for source in ("automatic", "mark 1"):
+        context = f"Plate 1, angle, layer 2, Z 0.4 mm, plate XY (13.000, 23.000) mm, {source}"
+        assert f"{context}. Wall continuity unverified" in str(error.value)
+    assert "ambiguous wall labels" in str(error.value)
+    assert "interrupted (" not in str(error.value)
+
+
+def test_single_inherited_contour_with_seam_gap(tmp_path):
+    p = inherited_trace(tmp_path, OUTER + [(10.26, 31.8)])
+    with pytest.raises(InterruptedWall, match="layer 2.*missing continuous inner wall"):
+        verify_walls(p, tmp_path, {"angle": [MARK]})
+
+
+def test_closing_gap_cannot_supply_a_missing_crossing(tmp_path):
+    trace = [(12.8, 22.85), *OUTER[5:], *OUTER[:4], (12.85, 22.8)]
+    p = inherited_trace(tmp_path, trace)
+    with pytest.raises(SliceError, match="layer 2.*unverified"):
+        verify_walls(p, tmp_path, {"angle": [MARK]})
+
+
 @pytest.mark.parametrize("missing", ["both", "inner", "outer", "inherited outer"])
 def test_unlabeled_extrusion_cannot_be_diagnosed_as_a_missing_wall(tmp_path, missing):
     p = project(tmp_path)
