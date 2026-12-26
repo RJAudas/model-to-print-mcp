@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 from xml.etree.ElementTree import ParseError
@@ -21,7 +22,7 @@ from .bends import (
     single_outer_trace,
     specified,
 )
-from .placement import gcode_path, plate_origins
+from .placement import gcode_path, verified_placements
 from .sections import instances
 from .slice import SliceError, read_report, require_output
 from .toolpaths import layers
@@ -66,11 +67,42 @@ def requests(part, bends, diameter):
     return result
 
 
+@dataclass
+class BendChecks:
+    """One automatic scan or one numbered mark, independent of shared XY."""
+
+    count: int = 0
+    first_layer: int | None = None
+    last_layer: int | None = None
+    failure: str | None = None
+
+    def record(self, layer, problem, interrupted):
+        self.count += 1
+        self.first_layer = self.first_layer or layer
+        self.last_layer = layer
+        if problem and self.failure != "unverified":
+            self.failure = "interrupted" if interrupted else "unverified"
+
+    @property
+    def status(self):
+        return self.failure or ("verified" if self.count else "no_bends_detected")
+
+    def mark_result(self, number):
+        return {
+            "mark": number,
+            "status": self.status,
+            "checks": self.count,
+            "first_layer": self.first_layer,
+            "last_layer": self.last_layer,
+        }
+
+
 class Findings:
     """Any unverified bend rules out a seam retry for the batch."""
 
     def __init__(self):
         self.messages = []
+        self.summaries = []
         self.unverified = False
 
     def add(self, context, reason, *, interrupted=False):
@@ -78,10 +110,25 @@ class Findings:
         status = "interrupted" if interrupted else "unverified"
         self.messages.append(f"{context}. Wall continuity {status} ({reason}).")
 
+    def summarize(self, plate, part, scan, marks, tower):
+        results = []
+        if tower:
+            results.append(f"prime tower footprint clearance {tower['clearance_mm']:g} mm")
+        for i, mark in enumerate(marks, 1):
+            span = "no samples"
+            if mark.count == 1:
+                span = f"layer {mark.first_layer}"
+            elif mark.count:
+                span = f"layers {mark.first_layer}-{mark.last_layer}"
+            results.append(f"mark {i} {mark.status} ({span})")
+        unit = "check" if scan.count == 1 else "checks"
+        results.append(f"automatic {scan.status.replace('_', ' ')} ({scan.count} {unit})")
+        self.summaries.append(f"Plate {plate}, {part}. " + ", ".join(results) + ".")
+
     def require_verified(self):
         if not self.messages:
             return
-        details = "\n".join(self.messages)
+        details = "\n".join(self.summaries + self.messages)
         if self.unverified:
             raise SliceError(
                 f"{details}\nCheck the section, bend marks and slice evidence before reslicing. "
@@ -126,26 +173,20 @@ def check_turn(bend, runs, layer, label, diameter, loops):
     return "missing wall paths at this turn", False
 
 
-def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
+def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None, towers=None):
     findings = batch if batch is not None else Findings()
     number = plate["id"]
     parts = instances(archive, plate, origin)
     required = {
         label: requests(obj, marks.get(obj.name, []), diameter) for label, obj in parts.items()
     }
-    stats = {
-        label: {
-            "part": obj.name,
-            "plate": number,
-            "layers": 0,
-            "automatic_checks": 0,
-            "requested_checks": 0,
-            "requested_bends": len(required[label]),
-        }
-        for label, obj in parts.items()
+    # Index zero is the automatic scan. Marks are numbered from one in input order.
+    checks = {
+        label: [BendChecks() for _ in range(1 + len(items))] for label, items in required.items()
     }
-    seen = set()
+    layer_counts = dict.fromkeys(parts, 0)
     locations = {label: {} for label in parts}
+    truncated = set()
     last = 0
     for layer in layers(gcode, parts):
         if (
@@ -161,30 +202,29 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
             context = f"Plate {number}, {obj.name}, layer {layer.index}, Z {last:g} mm"
             try:
                 loops = list(obj.section(layer.middle))
-                probes = [(b, "automatic") for loop in loops for b in automatic(loop, diameter)]
+                probes = [(b, 0) for loop in loops for b in automatic(loop, diameter)]
             except ValueError as exc:
                 raise ValueError(f"{context}. {exc}") from exc
-            report = stats[label]
-            report["automatic_checks"] += len(probes)
-            for i, (low, high, bend) in enumerate(required[label]):
+            for i, (low, high, bend) in enumerate(required[label], 1):
                 if low <= layer.middle < high:
-                    seen.add((label, i))
-                    report["requested_checks"] += 1
                     if not on_section(bend, loops, diameter):
                         bend = Unmeasurable(bend.corner, "mark does not match this solid section")
-                    probes.append((bend, f"mark {i + 1}"))
+                    probes.append((bend, i))
             runs = [
                 (kind, [complex(x, y) for x, y in points]) for kind, points in layer.runs[label]
             ]
             if not probes and (not loops or not runs):
+                checks[label][0].failure = "unverified"
                 findings.add(context, "missing solid section or wall paths")
-            report["layers"] += 1
-            for bend, source in probes:
+            layer_counts[label] += 1
+            for bend, index in probes:
                 problem, interrupted = check_turn(bend, runs, layer, label, diameter, loops)
+                checks[label][index].record(layer.index, problem, interrupted)
                 p = bend.corner
                 if not findings.messages and (evidence := current.get()):
                     evidence.layer(number, obj.name, layer, runs, p, problem)
                 if problem:
+                    source = f"mark {index}" if index else "automatic"
                     findings.add(
                         f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm, {source}",
                         problem,
@@ -201,29 +241,53 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
                     )
                     site["last_layer"] = layer.index
                 else:
-                    report["locations_truncated"] = True
+                    truncated.add(label)
+    reports = []
     for label, obj in parts.items():
-        report = stats[label]
-        if not report["layers"] or last + 0.5 * layer.height + 0.002 < obj.height:
+        if not layer_counts[label] or last + 0.5 * layer.height + 0.002 < obj.height:
             raise ValueError(f"Incomplete layer coverage for {obj.name}.")
-        for i, (low, high, bend) in enumerate(required[label]):
-            if (label, i) not in seen:
+        scan, *requested = checks[label]
+        for i, (low, high, bend) in enumerate(required[label], 1):
+            if not checks[label][i].count:
+                checks[label][i].failure = "unverified"
                 p = bend.corner
                 findings.add(
                     f"Plate {number}, {obj.name}, Z range [{low:g}, {high:g}) mm, "
-                    f"plate XY ({p.real:.3f}, {p.imag:.3f}) mm, mark {i + 1}",
+                    f"plate XY ({p.real:.3f}, {p.imag:.3f}) mm, mark {i}",
                     "No layer sampled a requested bend",
                 )
+        tower = (towers or {}).get(obj.name)
+        if tower or requested:
+            findings.summarize(number, obj.name, scan, requested, tower)
+        if findings.messages:
+            continue
+        tested = bool(scan.count or requested)
+        report = {
+            "part": obj.name,
+            "plate": number,
+            "layers": layer_counts[label],
+            "automatic_checks": scan.count,
+            "requested_checks": sum(mark.count for mark in requested),
+            "requested_bends": len(requested),
+            "status": "verified" if tested else "no_bends_detected",
+            "minimum_confirmed_walls": 2 if tested else None,
+            "locations": list(locations[label].values()),
+        }
+        if label in truncated:
+            report["locations_truncated"] = True
+        if tower:
+            report["prime_tower"] = tower
+        if requested:
+            report["automatic_status"] = scan.status
+            report["requested_results"] = [
+                mark.mark_result(i) for i, mark in enumerate(requested, 1)
+            ]
+        reports.append(report)
     if findings.messages:
         if batch is None:
             findings.require_verified()
         return []
-    for label, report in stats.items():
-        tested = report["automatic_checks"] + report["requested_checks"]
-        report["status"] = "verified" if tested else "no_bends_detected"
-        report["minimum_confirmed_walls"] = 2 if tested else None
-        report["locations"] = list(locations[label].values())
-    return list(stats.values())
+    return reports
 
 
 def verify_walls(
@@ -250,15 +314,25 @@ def verify_walls(
         if len(diameters) != 1 or not 0.1 <= min(diameters) <= 2:
             raise ValueError("Use a single known nozzle diameter for bend checks.")
         # Finish placement across the batch before InterruptedWall can trigger a retry.
-        placements = plate_origins(
+        placements = verified_placements(
             archive, folder, result["sliced_plates"], require_archive, validate, since, archive_path
         )
-        for plate, origin in placements:
+        for plate, origin, towers in placements:
             with gcode_path(folder, plate).open(encoding="utf8") as fp:
                 reports.extend(
-                    verify_plate(archive, plate, fp, min(diameters), marks, origin, batch=findings)
+                    verify_plate(
+                        archive,
+                        plate,
+                        fp,
+                        min(diameters),
+                        marks,
+                        origin,
+                        batch=findings,
+                        towers=towers,
+                    )
                 )
-    for name in sorted(marks.keys() - {obj["name"] for p, _ in placements for obj in p["objects"]}):
+    names = {obj["name"] for p, _, _ in placements for obj in p["objects"]}
+    for name in sorted(marks.keys() - names):
         findings.add(name, "a requested bend refers to a missing part")
     findings.require_verified()
     return reports

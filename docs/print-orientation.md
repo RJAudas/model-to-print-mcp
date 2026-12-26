@@ -81,12 +81,16 @@ Before checking any bend, the verifier matches every project plate to the fresh 
 
 The sliced 3MF supplies a local first-layer footprint for each object. Even a footprint that matches the model's size can be displaced. The verifier checks its center against opposing straight outer walls of equal width. It requires at least two later layers of evidence per axis and checks every measurable layer for disagreement beyond 0.005 mm. Each printable model instance must belong to exactly one plate.
 
+Studio can include one extra `wipe_tower` footprint on a multicolor plate. Each part on that plate gets a `prime_tower` entry with the tower's local `bbox_mm` and the shortest `clearance_mm` between the two first-layer bounding rectangles. Touching or overlapping rectangles block verification, even when the actual outlines might fit. A positive gap applies only to those footprints. Check higher layers and any printer-specific margin separately. A printable named `wipe_tower` still needs its own wall checks. Duplicate names remain ambiguous.
+
 Very short parts, uneven brims, missing labels or shapes without suitable straight walls can leave continuity **unverified**. The first affected plate and part block the whole batch without a seam retry.
 
 Once placement is established, the verifier reports each failed automatic turn and numbered mark with its plate, part, layer, height, plate XY and reason. A mark between layer midpoints shows its unsampled height range. Either result below withholds the batch.
 
 - **Unverified** means the check lacks evidence. For example, a rounded entry may leave too little adjacent surface to measure a bend. Check the section, marks and local wall paths. Any unverified turn prevents a seam retry, even if another layer has a confirmed interruption.
 - **Interrupted** means a measurable turn lacks two distinct continuous walls. Check the seam, material at the root and build direction. If these are the only failures, the MCP can move the seam to the back once on a private candidate and repeat the entire slice and checks.
+
+For a part with required marks, read `requested_results` in input order and `automatic_status` separately. Each numbered mark lists its status, check count and first and last sampled layers. When a wall check fails, the refusal still summarizes the completed checks. For example, mark 1 can pass on layer 1 while the automatic scan finds an interrupted inner wall at the same XY on layer 2. The batch still fails.
 
 Use the first failed layer diagram when available. No automatic change to part dimensions or installed presets occurs.
 
