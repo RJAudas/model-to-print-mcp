@@ -3,7 +3,6 @@
 import argparse
 import json
 import math
-from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Literal
 from xml.etree.ElementTree import ParseError
@@ -13,7 +12,15 @@ from zlib import error as CompressionError
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
 from ..evidence import current
-from .bends import Unmeasurable, automatic, continuous, gate_hits, on_section, specified
+from .bends import (
+    Unmeasurable,
+    automatic,
+    continuous,
+    gate_hits,
+    on_section,
+    single_outer_trace,
+    specified,
+)
 from .placement import gcode_path, plate_origins
 from .sections import instances
 from .slice import SliceError, read_report, require_output
@@ -96,10 +103,8 @@ def check_turn(bend, runs, segments, diameter):
         # Studio can omit repeated outer tags on a thin single-wall part.
         # Only diagnose a missing inner wall for one connected outer trace
         # spanning the turn and returning to its seam. Never use it to pass.
-        if segments and all(a[1] == b[0] for a, b in pairwise(segments)):
-            trace = [complex(*segments[0][0]), *(complex(*b) for _, b, _ in segments)]
-            if abs(trace[-1] - trace[0]) <= diameter and all(gate_hits(trace, bend, diameter)):
-                return "missing continuous inner wall", True
+        if single_outer_trace(segments, bend, diameter):
+            return "missing continuous inner wall", True
         return "missing wall paths or ambiguous wall labels at this turn", False
     problem = continuous(bend, runs, diameter)
     if not problem:

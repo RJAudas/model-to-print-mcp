@@ -170,8 +170,13 @@ def gate_hits(run, bend, diameter):
     return hits
 
 
-def crossings(run, bend, diameter):
+def crossings(run, bend, diameter, *, perimeter=None):
     hits = gate_hits(run, bend, diameter)
+    if perimeter is not None:
+        # For contour identification only, the seam may be at the turn.
+        # Repeat actual hits in cyclic order without inventing an extrusion.
+        for gate in hits:
+            gate += [(d + perimeter, depth, sign) for d, depth, sign in gate]
     # Require three ordered crossings with consistent direction. A loop returning
     # the long way around the part cannot establish continuity across the root.
     limit = bend.length + 7 * diameter
@@ -184,16 +189,30 @@ def crossings(run, bend, diameter):
                     yield d1, d2, d3
 
 
+def surface_paths(run, bend, diameter, *, perimeter=None):
+    for depths in crossings(run, bend, diameter, perimeter=perimeter):
+        if max(depths) <= 1.55 * diameter:
+            yield depths
+
+
+def single_outer_trace(segments, bend, diameter):
+    """Identify a repeated outer contour only to diagnose an absent inner wall."""
+    if not segments or any(a[1] != b[0] for a, b in pairwise(segments)):
+        return False
+    trace = [complex(*segments[0][0]), *(complex(*b) for _, b, _ in segments)]
+    gap = abs(trace[-1] - trace[0])
+    if gap > diameter:
+        return False
+    perimeter = gap + sum(abs(b - a) for a, b in pairwise(trace))
+    return any(surface_paths(trace, bend, diameter, perimeter=perimeter))
+
+
 def continuous(bend, runs, diameter):
     """One surface path and a distinct backing path, neither interrupted."""
     outer, inner = [], []
     for feature, run in runs:
         if feature == "Outer wall":
-            outer.extend(
-                depths
-                for depths in crossings(run, bend, diameter)
-                if max(depths) <= 1.55 * diameter
-            )
+            outer.extend(surface_paths(run, bend, diameter))
         elif feature == "Inner wall":
             inner.extend(crossings(run, bend, diameter))
     if not outer:

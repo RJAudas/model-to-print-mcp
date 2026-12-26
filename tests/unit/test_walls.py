@@ -65,8 +65,8 @@ def test_replay_of_saved_marks_uses_the_same_checks(tmp_path):
         verify_walls(p, tmp_path, {"angle": [{"corner": [3, 3]}]})
 
 
-@pytest.mark.parametrize("fragment", [False, True])
-def test_inherited_outer_label_cannot_identify_ambiguous_paths(tmp_path, fragment):
+@pytest.mark.parametrize("trace", ["two walls", "fragment", 0.6, 0.9, 0.2])
+def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
     p = project(tmp_path)
     blocks = gcode().split("; CHANGE_LAYER")
     # End the first layer with a labeled outer wall, so Studio's placement
@@ -75,16 +75,24 @@ def test_inherited_outer_label_cannot_identify_ambiguous_paths(tmp_path, fragmen
     intro, outer = first.split("; FEATURE: Outer wall")
     outer, inner = outer.split("; FEATURE: Inner wall")
     blocks[1] = intro + "; FEATURE: Inner wall" + inner + "; FEATURE: Outer wall" + outer
-    if fragment:
-        blocks[2] = (
-            blocks[2].split("; FEATURE: Outer wall")[0] + "G1 X14.21 Y22.8\nG1 X14.19 E.01\n"
-        )
-    else:
+    header = blocks[2].split("; FEATURE: Outer wall")[0]
+    if trace == "fragment":
+        blocks[2] = header + "G1 X14.21 Y22.8\nG1 X14.19 E.01\n"
+    elif trace == "two walls":
         blocks[2] = re.sub(r"; FEATURE: (Outer|Inner) wall\n", "", blocks[2])
+    else:
+        # Same closed L at different depths. Only 0.2 mm is close enough
+        # to be an outer wall at both flanks and the bisector.
+        blocks[2] = header + (
+            f"G1 X{10 + trace} Y{32 - trace}\nG1 Y{20 + trace} E.2\n"
+            f"G1 X{26 - trace} E.2\nG1 Y{23 - trace} E.2\n"
+            f"G1 X{13 - trace} E.2\nG1 Y{32 - trace} E.2\nG1 X{10 + trace} E.2\n"
+        )
     (tmp_path / "plate_1.gcode").write_text("; CHANGE_LAYER".join(blocks))
     companion(p)
-    with pytest.raises(SliceError, match="layer 2.*unverified"):
-        verify_walls(p, tmp_path)
+    error, reason = (InterruptedWall, "inner wall") if trace == 0.2 else (SliceError, "unverified")
+    with pytest.raises(error, match=f"layer 2.*{reason}"):
+        verify_walls(p, tmp_path, {"angle": [MARK]})
 
 
 def test_every_failed_turn_survives_managed_refusal(tmp_path, monkeypatch):
