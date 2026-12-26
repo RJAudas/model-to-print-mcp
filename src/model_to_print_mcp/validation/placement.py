@@ -118,7 +118,35 @@ def check_member(archive, path):
 @dataclass(frozen=True)
 class Footprints:
     parts: dict
-    prime_tower_by_part: dict
+    tower: dict | None
+
+    def clearances(self, plate):
+        """Check the tower only after identifying which archive to trust."""
+        if self.tower is None:
+            return {}
+        tower = self.tower.get("bbox")
+        if not valid_box(tower):
+            raise SliceError("Invalid prime tower footprint.")
+        evidence = {}
+        for name, box in self.parts.items():
+            gap = tower_clearance(tower, box)
+            if not math.isfinite(gap):
+                raise SliceError("Invalid prime tower footprint clearance.")
+            if gap == 0:
+                reason = SliceError("The prime tower footprint touches or overlaps this part.")
+                raise unverified(plate["id"], [name], str(reason)) from reason
+            evidence[name] = {"bbox_mm": tower, "clearance_mm": gap}
+        return evidence
+
+
+def valid_box(box):
+    return (
+        isinstance(box, list)
+        and len(box) == 4
+        and all(type(v) in (int, float) and math.isfinite(v) for v in box)
+        and box[0] < box[2]
+        and box[1] < box[3]
+    )
 
 
 def tower_clearance(tower, box):
@@ -132,34 +160,17 @@ def footprints(archive, plate):
     data = json.loads(archive.read(f"Metadata/plate_{plate['id']}.json"))
     objects = data["bbox_objects"]
     names = {o["name"] for o in plate["objects"]}
-    boxes = {item["name"]: item.get("bbox") for item in objects}
+    rows = {item["name"]: item for item in objects}
     # A printable named wipe_tower still needs its own footprint and wall paths.
-    extra = boxes.keys() - names
-    if len(boxes) != len(objects) or names - boxes.keys() or extra - {"wipe_tower"}:
+    extra = rows.keys() - names
+    if len(rows) != len(objects) or names - rows.keys() or extra - {"wipe_tower"}:
         raise ValueError("Missing or ambiguous local object footprints.")
+    tower = rows.pop("wipe_tower") if extra else None
+    boxes = {name: item["bbox"] for name, item in rows.items()}
     for name, box in boxes.items():
-        if (
-            not isinstance(box, list)
-            or len(box) != 4
-            or not all(type(v) in (int, float) and math.isfinite(v) for v in box)
-            or box[0] >= box[2]
-            or box[1] >= box[3]
-        ):
-            if name in extra:
-                raise SliceError("Invalid prime tower footprint.")
+        if not valid_box(box):
             raise ValueError(f"Invalid local footprint for {name}.")
-    clearances = {}
-    if extra:
-        tower = boxes.pop("wipe_tower")
-        for name, box in boxes.items():
-            gap = tower_clearance(tower, box)
-            if not math.isfinite(gap):
-                raise SliceError("Invalid prime tower footprint clearance.")
-            if gap == 0:
-                reason = SliceError("The prime tower footprint touches or overlaps this part.")
-                raise unverified(plate["id"], [name], str(reason)) from reason
-            clearances[name] = {"bbox_mm": tower, "clearance_mm": gap}
-    return Footprints(boxes, clearances)
+    return Footprints(boxes, tower)
 
 
 def slice_candidates(folder, expected, since, archive_path):
@@ -200,6 +211,13 @@ def slice_candidates(folder, expected, since, archive_path):
 
 
 def match_plate(archive, assignments, plate, source):
+    """Check a plate in an already selected archive, including its tower."""
+    boxes = match_footprints(archive, assignments, plate, source)
+    boxes.clearances(plate)
+    return boxes.parts
+
+
+def match_footprints(archive, assignments, plate, source):
     number = str(plate["id"])
     entries = [(names, error) for n, names, error in assignments if n == number]
     if len(entries) != 1:
@@ -288,7 +306,7 @@ def plate_origin(parts, folder, plate, boxes):
                     if boxes is None:
                         candidates[label] = (0.0, 0.0)  # Must still be proven below.
                     else:
-                        local = boxes.parts[part.name]
+                        local = boxes[part.name]
                         if any(
                             not (
                                 local[0] - EPS <= x <= local[2] + EPS
@@ -342,9 +360,9 @@ def placement_candidate(project, folder, plates, path):
                             raise ValueError("Duplicate members in sliced 3MF.")
                     if any(f.startswith(f"Metadata/plate_{plate['id']}.") for f in duplicates):
                         raise ValueError("Duplicate plate data in sliced 3MF.")
-                    boxes = match_plate(archive, assignments, plate, source)
-                origin = plate_origin(source, folder, plate, boxes)
-                result.append((plate, origin, boxes.prime_tower_by_part if boxes else {}))
+                    boxes = match_footprints(archive, assignments, plate, source)
+                origin = plate_origin(source, folder, plate, boxes.parts if boxes else None)
+                result.append((plate, origin, boxes))
         if path is not None:
             expected = {f"Metadata/plate_{p['id']}.gcode" for p, _, _ in result}
             if (
@@ -438,4 +456,9 @@ def verified_placements(project, folder, reported, require_archive, validate, si
             return (order.index(exc.number) if exc.number in order else len(order), str(exc))
 
         raise min(failures, key=failure_order)
-    return match
+    # Clearance cannot break a tie between otherwise identical slices.
+    result = []
+    for plate, origin, boxes in match:
+        with checking(plate):
+            result.append((plate, origin, boxes.clearances(plate) if boxes else {}))
+    return result

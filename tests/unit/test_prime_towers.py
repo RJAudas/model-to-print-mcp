@@ -86,15 +86,34 @@ def test_clearance_to_each_printable_rectangle_and_named_printable(tmp_path):
 
     evidence = read()
     assert set(evidence.parts) == {"angle", "second"}
-    assert evidence.prime_tower_by_part["angle"]["clearance_mm"] == 3
-    assert evidence.prime_tower_by_part["second"]["clearance_mm"] == 5
+    gaps = evidence.clearances(plate)
+    assert gaps["angle"]["clearance_mm"] == 3
+    assert gaps["second"]["clearance_mm"] == 5
     rows[2]["bbox"] = [34, 31, 48, 50]
     with pytest.raises(UnverifiedPlacement, match="Plate 1, second.*prime tower"):
-        read()
+        read().clearances(plate)
     rows.pop()
     plate["objects"][1]["name"] = "wipe_tower"
     evidence = read()
-    assert evidence.parts["wipe_tower"] == TOWER["bbox"] and not evidence.prime_tower_by_part
+    assert evidence.parts["wipe_tower"] == TOWER["bbox"] and not evidence.clearances(plate)
+
+
+def test_clearance_cannot_select_between_matching_archives(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODEL_TO_PRINT_INPUT", str(tmp_path))
+    source = project(tmp_path, plates=2)
+    with_tower(source, 2, tower=dict(TOWER, bbox=[24, 29, 40, 36]))
+    (tmp_path / "slice.3mf").rename(tmp_path / "overlap.3mf")
+    clear = dict(TOWER, bbox=[30, 29, 40, 36])
+    with_tower(source, 2, tower=clear)
+    with pytest.raises(UnverifiedPlacement, match="Multiple sliced 3MFs"):
+        check_slice(source.name, ".")
+
+    # Only the clear archive now contains the current G-code.
+    with (tmp_path / "plate_2.gcode").open("a") as stream:
+        stream.write("\n; fresh")
+    with_tower(source, 2, tower=clear)
+    reports = check_slice(source.name, ".")["wall_bends"]
+    assert reports[1]["prime_tower"]["clearance_mm"] == 4
 
 
 @pytest.mark.parametrize(
