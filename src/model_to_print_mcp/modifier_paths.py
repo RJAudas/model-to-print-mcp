@@ -100,13 +100,16 @@ def deposits(stream, parts):
             start = point
             point = args.get("X", point[0]), args.get("Y", point[1])
             z = args.get("Z", z)
-            if args.get("E", 0) <= 0 or not {"X", "Y", "I", "J"} & args.keys():
+            if args.get("E", 0) <= 0:
                 continue
+            if "Z" in args:
+                raise ValueError("Unexpected vertical extrusion.")
+            if not {"X", "Y", "I", "J"} & args.keys():
+                continue  # Stationary priming, with no spatial motion.
             if wiping:
                 raise ValueError("Unexpected positive extrusion during a wipe.")
             if (
                 cmd != "G1"
-                or "Z" in args
                 or label not in bounds
                 or not feature
                 or None in start

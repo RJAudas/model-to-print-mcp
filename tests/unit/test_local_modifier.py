@@ -266,6 +266,8 @@ def gcode(count=6, *, change=None):
                 i == 3 and label == 3 and change == "neighbor"
             )
             lines.append(f"G1 X{x + (9 if drift else 10)} E1")
+            if i == 2 and label == 1 and change == "vertical":
+                lines.extend(["G1 Z1.4 E0.04", "G1 Z0.4"])
             if i == 3 and label == 1 and change == "overhang":
                 lines.append("G1 X9.9 E1")
             lines.append(f"; stop printing object, unique label id: {label}")
@@ -293,6 +295,7 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
         ("neighbor", "outside"),
         ("overhang", "outside the printable"),
         ("wipe", "positive extrusion during a wipe"),
+        ("vertical", "vertical extrusion"),
     ]:
         path.write_text(gcode(change=change))
         with pytest.raises(ValueError, match=reason):
@@ -311,3 +314,5 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
     path.write_text(gcode().replace("G1 X55.8 E1", "M221 S50\nG1 X55.8 E1", 1))
     with pytest.raises(ValueError, match="flow override"):
         measure(path, parts, BAND, 6)
+    path.write_text(gcode().replace("G1 Z0.4", "G1 Z0.4\nG1 E0.04", 1))
+    compare(control, measure(path, parts, BAND, 6), "1")
