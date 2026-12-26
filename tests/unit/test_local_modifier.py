@@ -316,3 +316,10 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
         measure(path, parts, BAND, 6)
     path.write_text(gcode().replace("G1 Z0.4", "G1 Z0.4\nG1 E0.04", 1))
     compare(control, measure(path, parts, BAND, 6), "1")
+    path.write_text(gcode(3).replace("G1 Z0.4", "G1 Z0.396", 1))
+    lower = measure(path, parts, BAND, 3)
+    path.write_text(gcode().replace("G1 Z0.4", "G1 Z0.396", 1))
+    compare(lower, measure(path, parts, BAND, 6), "1")
+    path.write_text(gcode().replace("G1 Z0.4", "G1 Z0.404", 1))
+    with pytest.raises(ValueError, match="outside the selected region on layer 2"):
+        compare(lower, measure(path, parts, BAND, 6), "1")

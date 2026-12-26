@@ -123,7 +123,9 @@ def deposits(stream, parts):
                 low <= value <= high for p in (start, point) for low, value, high in zip(lo, p, hi)
             ):
                 raise ValueError("Extrusion outside the printable solid.")
-            result[index, label].append((feature, (*start, *point), args["E"]))
+            # Compare actual Z between slices too. Two opposite rounding errors
+            # relative to the layer declaration must not double the tolerance.
+            result[index, label].append((feature, (*start, *point, z), args["E"]))
     return result
 
 
