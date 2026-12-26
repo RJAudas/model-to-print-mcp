@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Fit review · Model to Print</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0 auto; padding:24px; max-width:1180px; color:#143044; background:#f0f4f6;
+       font:16px/1.45 system-ui,sans-serif; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+header,.row { display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; align-items:center }
+small,.note { color:#486174; font-size:14px }
+small { font-weight:650; letter-spacing:.1em; text-transform:uppercase }
+h1,h2,p { margin:0 }
+h1 { font-size:28px; line-height:1.25 }
+h2 { font-size:18px }
+section { background:white; border:1px solid #d4dee4; border-radius:14px; padding:20px; min-width:0 }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:16px 0 }
+canvas { width:100%; height:auto; display:block; margin:12px 0; background:#f7fafb; border-radius:8px }
+input[type=range] { width:100%; margin:16px 0; accent-color:#195dbc }
+label,button,select { font:inherit }
+button,select { padding:6px 10px; background:#eef4fc; color:#154789; border:1px solid #b4c9e5;
+                border-radius:8px; cursor:pointer }
+button:hover { background:#d6e7ff }
+textarea,output { display:block; width:100%; padding:10px; margin:12px 0; font:inherit }
+output { background:#eef4fc; border-radius:8px }
+#state { font-weight:700; padding:6px 12px; border-radius:22px; background:#e2f6ef; color:#006654 }
+#state.bad { color:#a02719; background:#ffede8 }
+#target,#reply,#identity { white-space:pre-line }
+#target,p+p,summary { margin-top:8px }
+summary { cursor:pointer }
+table { border-collapse:collapse; width:100%; margin:12px 0; text-align:right }
+td,th { border-bottom:1px solid #dde6ed; padding:7px 0 7px 5px }
+td:first-child,th:first-child { text-align:left; padding-left:0 }
+[hidden] { display:none }
+@media(max-width:820px) { .grid { grid-template-columns:1fr } body { padding:12px } }
+</style>
+<noscript>Enable JavaScript locally to see this saved review.</noscript>
+<header>
+  <div><small>Model to Print &nbsp; / &nbsp; Assembly snapshot</small><h1 id="title">Fit review</h1></div>
+  <span id="state"></span>
+</header>
+<p id="target"></p>
+<details><summary>Assembly identifiers and export selection</summary><p class="note" id="identity"></p></details>
+<div class="grid">
+  <section>
+    <h2>Assembled section</h2>
+    <p class="note" id="plane"></p>
+    <canvas width="960" height="500" id="cut" aria-label="Dimensioned cross-section at rest"></canvas>
+    <p id="dimensions"></p>
+    <p class="note" id="gap"></p>
+  </section>
+  <section>
+    <div class="row"><h2>Motion</h2>
+      <select id="path" aria-label="Motion path">
+        <option>Travel</option><option>Removal</option><option>Insertion</option>
+      </select>
+    </div>
+    <canvas width="960" height="500" id="assembly" aria-label="Side projection at selected sample"></canvas>
+    <div class="row"><label for="sample" id="position"></label><button id="rest">Assembled pose</button></div>
+    <input id="sample" type="range" min="0" step="1" value="0" aria-label="Motion sample">
+    <p id="volumes" aria-live="polite"></p>
+    <p class="note">Blue moves against fixed teal parts. Red marks overlap. Projection alone can hide gaps.</p>
+  </section>
+  <section>
+    <h2>Measured play from rest</h2>
+    <table>
+      <thead><tr><th>Probe</th><th>Last clear</th><th>First overlap</th></tr></thead>
+      <tbody id="play"></tbody>
+    </table>
+    <p id="limits" class="note"></p>
+  </section>
+  <section>
+    <h2>Sampled paths</h2>
+    <table>
+      <thead><tr><th>Path</th><th>From → to</th><th>Result</th></tr></thead>
+      <tbody id="paths"></tbody>
+    </table>
+    <p class="note" id="scope"></p>
+  </section>
+</div>
+<section>
+  <h2>Reply in the original chat</h2>
+  <p id="decision"></p>
+  <div id="draft" hidden>
+    <textarea id="changes" rows="2" aria-label="Requested changes" placeholder="What should change?"></textarea>
+    <div class="row"><button id="revise">Draft a change request</button>
+      <button id="approve">Draft approval</button></div>
+    <output id="reply" hidden></output>
+  </div>
+  <p class="note">This saved view cannot check for later edits. It sends nothing and never starts a slice.</p>
+</section>
+<script type="application/json" id="snapshot"><!--snapshot--></script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const text = (id, value) => { byId(id).textContent = value; };
+const {fit, review, parts, outlines, names, travel, job} = JSON.parse(byId("snapshot").textContent);
+const {moving, fixed, section, play, axis, threshold_mm3: threshold} = fit;
+const num = n => Number(n.toPrecision(7)).toString();
+const mm = n => num(n) + " mm";
+const nameOf = id => names[id] + " (#" + id + ")";
+const rows = {Travel: travel, Removal: fit.removal_samples, Insertion: [...fit.removal_samples].reverse()};
+const colors = {fixed:"#00877a", moving:"#205fc6", alert:"#cb3726", ink:"#143044"};
+const along = "XYZ".indexOf(axis.slice(-1)), up = "XYZ".indexOf(section.axes[1]);
+const sign = axis.startsWith("-") ? -1 : 1;
+const mover = id => id === moving;
+const ordered = [...fixed, moving];
+text("title", names[moving] + " · Fit review");
+text("state", fit.passed ? "Sampled checks passed" : "Check failed");
+if (!fit.passed) byId("state").className = "bad";
+text("target", review.file + " · " + review.scene + " · Blender PID " + review.pid +
+     "\n" + (review.revision ? "Revision " + review.revision : "Diagnostic only · No passing revision"));
+text("identity", ["Target " + review.target_id, "Job " + job, "Moving · " + nameOf(moving),
+     "Fixed · " + fixed.map(nameOf).join(", "), "Export · " + review.export_ids.map(nameOf).join(", ")].join("\n"));
+text("plane", axis.slice(-1) + " = " + mm(section.station_mm) + " · " + section.axes.join(" × ") + " spans");
+text("dimensions", Object.entries(section.spans_mm).map(([id, span]) =>
+    nameOf(id) + " · " + span.map(num).join(" × ") + " mm").join("  /  "));
+text("gap", "Nominal design gap per side · " +
+    (fit.nominal_gap_per_side_mm === null ? "Unspecified" : mm(fit.nominal_gap_per_side_mm)));
+
+function row(table, values) {
+    const tr = byId(table).insertRow();
+    for (const value of values) tr.insertCell().textContent = value;
+}
+for (const [kind, p] of Object.entries(play)) {
+    const label = (kind === "lift" ? "Lift " : "Side ") + p.axis;
+    const end = p.inconclusive_mm.length ? "Uncertain at " + mm(p.inconclusive_mm[0])
+        : p.limit_reached ? "None in range" : mm(p.first_overlap_mm);
+    row("play", [label, p.last_clear_mm === null ? "Invalid start" : mm(p.last_clear_mm), end]);
+}
+text("limits", "Independent probes at " + mm(fit.probe_step_mm) + " steps to " + mm(fit.probe_limit_mm) +
+    ". Overlap above " + num(threshold) + " mm³ sets a sampled limit. No overlap in range leaves the limit unknown.");
+function verdict(sample) {
+    const values = Object.values(sample.overlap_mm3);
+    if (values.includes(null)) return "Uncertain";
+    return values.some(v => v > threshold) ? "Overlap" : "Clear";
+}
+for (const [name, samples] of Object.entries(rows)) {
+    const failed = samples.find(s => verdict(s) !== "Clear");
+    row("paths", [name + " (" + samples.length + ")",
+        num(samples[0].mm) + " → " + mm(samples.at(-1).mm),
+        failed ? verdict(failed) + " at " + mm(failed.mm) : "Clear"]);
+}
+text("scope", "Offsets along " + axis + ". " + fit.scope);
+
+// Use a fixed scale throughout each path so the drag shows real displacement.
+function projection(points, padding) {
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    const w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+    const scale = Math.min((960 - padding) / w, (500 - padding) / h);
+    return ([a,b]) => [480 + (a - x - w/2)*scale, 250 - (b - y - h/2)*scale];
+}
+function polygon(ctx, points) {
+    ctx.moveTo(...points[0]);
+    for (const p of points.slice(1)) ctx.lineTo(...p);
+    ctx.closePath();
+}
+function drawSection() {
+    const ctx = byId("cut").getContext("2d");
+    const project = projection(Object.values(outlines).flat(2), 156);
+    for (const id of ordered) {
+        if (!outlines[id]) continue;
+        ctx.beginPath();
+        for (const loop of outlines[id]) polygon(ctx, loop.map(project));
+        ctx.fillStyle = mover(id) ? colors.moving : colors.fixed;
+        ctx.fill("evenodd");
+    }
+    const points = outlines[moving].flat().map(project);
+    ctx.strokeStyle = ctx.fillStyle = colors.ink;
+    ctx.font = "bold 25px system-ui";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 2;
+    section.spans_mm[moving].forEach((span, i) => {
+        const coords = points.map(p => p[i]);
+        const a = Math.min(...coords), b = Math.max(...coords);
+        ctx.save();
+        if (i) { ctx.translate(960, 0); ctx.rotate(Math.PI/2); }
+        ctx.beginPath();
+        ctx.moveTo(a, 55); ctx.lineTo(b, 55);
+        for (const v of [a,b]) { ctx.moveTo(v,45); ctx.lineTo(v,65); }
+        ctx.stroke();
+        ctx.fillText(mm(span), (a+b)/2, 36);
+        ctx.restore();
+    });
+}
+drawSection();
+
+const ctx = byId("assembly").getContext("2d");
+const path = byId("path"), slider = byId("sample");
+const sideView = (id, mm) => parts[id][0].map(p => [p[along] + (mover(id) ? sign*mm : 0), p[up]]);
+let project;
+function drawSample() {
+    const samples = rows[path.value], sample = samples[Number(slider.value)];
+    ctx.clearRect(0,0,960,500);
+    for (const id of ordered) {
+        const points = sideView(id, sample.mm).map(project);
+        ctx.beginPath();
+        for (const triangle of parts[id][1]) {
+            const [a,b,c] = triangle.map(i => points[i]);
+            // Give projected triangles a common winding so coincident faces don't cancel.
+            const cross = (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+            polygon(ctx, cross > 0 ? [a,b,c] : [a,c,b]);
+        }
+        ctx.fillStyle = mover(id) ? colors.moving :
+            sample.overlap_mm3[id] > threshold ? colors.alert : colors.fixed;
+        ctx.globalAlpha = mover(id) ? 0.76 : 1;
+        ctx.fill();
+    }
+    text("position", mm(sample.mm) + " along " + axis + " · " + (+slider.value + 1) + " of " + samples.length);
+    text("volumes", verdict(sample) + " · " + fixed.map(id => {
+        const v = sample.overlap_mm3[id];
+        return names[id] + " " + (v === null ? "unknown" : num(v) + " mm³");
+    }).join(" / "));
+}
+function changePath() {
+    const samples = rows[path.value];
+    slider.max = samples.length - 1;
+    const points = ordered.flatMap(id => sideView(id, 0));
+    for (const end of [samples[0], samples.at(-1)]) points.push(...sideView(moving, end.mm));
+    project = projection(points, 60);
+    slider.value = 0;
+    drawSample();
+}
+function rest() {
+    slider.value = rows[path.value].findIndex(s => s.mm === 0);
+    drawSample();
+}
+path.onchange = changePath;
+slider.oninput = drawSample;
+byId("rest").onclick = rest;
+changePath();
+rest();
+
+function draft(approve) {
+    const changes = byId("changes").value.trim();
+    const ref = "revision " + review.revision;
+    text("reply", approve ? "I approve " + ref + " for slicing."
+        : "Please revise " + ref + " and show me the result before slicing. " + changes);
+    byId("reply").hidden = false;
+}
+if (fit.passed && review.revision) {
+    text("decision", "If this is the latest design shown, tell your agent to approve it or describe a change. " +
+        "You can also draft a reply for this exact revision here.");
+    byId("draft").hidden = false;
+    byId("revise").onclick = () => draft(false);
+    byId("approve").onclick = () => draft(true);
+    byId("changes").oninput = () => { byId("reply").hidden = true; };
+} else {
+    text("decision", "Ask for a correction and a fresh check of this assembly before approval.");
+}
+</script>
+</html>

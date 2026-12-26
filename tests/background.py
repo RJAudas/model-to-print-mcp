@@ -106,6 +106,36 @@ def sweep(target, moving, fixed, **motion):
     return r
 
 
+def fit_probes(target, cap, rail, full):
+    # Break symmetry without changing the design allowance. At +0.10 Y the
+    # two flank offsets are 0.15 and 0.35. The 1:2 slope gives 0.30 lift.
+    carriage = core.resolve([cap])[0]
+    carriage.location.y = 0.10
+    stop = cube("Exit only", (-2.5, 5.5, 4), (1, 1, 1))
+    probe = {
+        "removal": {"axis": "X", "offsets": list(range(-1, -20, -1))},
+        "side_positive": {"axis": "Y", "offsets": [0.14, 0.16]},
+        "side_negative": {"axis": "-Y", "offsets": [0.34, 0.36]},
+        "lift": {"axis": "Z", "offsets": [0.29, 0.31]},
+    }
+    key = core.object_id(stop)
+    try:
+        test = sweep(target, cap, [rail, key], **full, probes=probe, capture=True)
+        assert test["passed"] and len(test["samples"]) == 27  # Primary travel only
+        measured = test["probe_samples"]
+        for name in ("side_positive", "side_negative", "lift"):
+            a, b = [s["overlap_mm3"][rail] for s in measured[name]]
+            assert a <= 1e-4 < b, (name, a, b)
+        blocks = [s["mm"] for s in measured["removal"] if s["overlap_mm3"][key] > 1e-4]
+        assert blocks == list(range(-8, -18, -1)), blocks
+        assert set(test["_view"]["parts"]) == {cap, rail, key}
+    finally:
+        core.remove_object(stop)
+        carriage.location.y = 0
+        bpy.context.view_layer.update()
+    print("PASS shifted slide, independent play probes and exit-only stop")
+
+
 def slide(target, temp):
     args = {
         "target": target,
@@ -126,6 +156,7 @@ def slide(target, temp):
     assert clean["passed"], clean
     full = r["full_travel"]
     assert full == {"axis": "X", "reverse_mm": 5, "travel_mm": 21}
+    fit_probes(target, cap, rail, full)
     both = sweep(target, cap, [rail], **full, step_mm=0.25)
     assert both["passed"] and both["peak_mm3"] == 0
     assert [s["mm"] for s in both["samples"]] == [i / 4 for i in range(-20, 85)]
@@ -220,6 +251,19 @@ def lid(target):
     assert sweep(target, core.object_id(top), fixed)["first_blocked_mm"] == 4
     stop.location.x = 80
     assert sweep(target, core.object_id(top), fixed)["passed"]
+    probes = {
+        "removal": {"axis": "-X", "offsets": [10, 20, 21]},
+        "side_positive": {"axis": "Y", "offsets": [1]},
+        "side_negative": {"axis": "-Y", "offsets": [1]},
+        "lift": {"axis": "Z", "offsets": [1]},
+    }
+    test = sweep(target, core.object_id(top), fixed, probes=probes)
+    assert all(
+        v == 0
+        for series in test["probe_samples"].values()
+        for s in series
+        for v in s["overlap_mm3"].values()
+    )
     print("PASS existing box, sliding lid, moved stop")
 
 

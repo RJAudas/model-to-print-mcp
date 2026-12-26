@@ -374,7 +374,9 @@ def overlap(mover, stop):
         mover.modifiers.remove(modifier)
 
 
-def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capture=False):
+def motion(
+    moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capture=False, probes=None
+):
     ids = [moving, *fixed]
     reports, shapes = snapshot(ids, expected)
     if not all(r["passed"] for r in reports.values()):
@@ -383,10 +385,25 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capt
     step = Decimal(str(step_mm))
     backward = math.ceil(Decimal(str(reverse_mm)) / step)
     forward = math.ceil(Decimal(str(travel_mm)) / step)
-    if (backward + forward + 1) * len(fixed) > 512:
+    extra = sum(len(p["offsets"]) for p in (probes or {}).values())
+    if (backward + forward + 1 + extra) * len(fixed) > 512:
         raise ValueError("Reduce the work to 512 or fewer pair comparisons.")
-    vector = Vector((0, 0, 0))
-    vector["XYZ".index(axis[-1])] = -1 if axis.startswith("-") else 1
+
+    def offset(direction, distance):
+        vector = Vector((0, 0, 0))
+        vector["XYZ".index(direction[-1])] = -distance if direction.startswith("-") else distance
+        return vector
+
+    def sample(direction, distance):
+        # Always translate from the assembled pose, even after a sideways probe.
+        objects[moving].location = offset(direction, distance)
+        volumes = {}
+        for obstacle in fixed:
+            if time.monotonic() > end:
+                raise ValueError("Motion timed out. No passing report.")
+            volumes[obstacle] = overlap(objects[moving], objects[obstacle])
+        return {"mm": distance, "overlap_mm3": volumes}
+
     samples = []
     first = None
     peak = 0.0
@@ -401,19 +418,19 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capt
                 distance = travel_mm
             else:
                 distance = float(i * step)
-            objects[moving].location = vector * distance
-            volumes = {}
-            for obstacle in fixed:
-                if time.monotonic() > end:
-                    raise ValueError("Motion timed out. No passing report.")
-                volumes[obstacle] = overlap(objects[moving], objects[obstacle])
+            point = sample(axis, distance)
+            volumes = point["overlap_mm3"]
             if None in volumes.values():
                 uncertain.append(distance)
             positive = max((v for v in volumes.values() if v is not None), default=0)
             peak = max(peak, positive)
             if positive > 1e-4 and first is None:
                 first = distance
-            samples.append({"mm": distance, "overlap_mm3": volumes})
+            samples.append(point)
+        measured = {
+            name: [sample(p["axis"], mm) for mm in p["offsets"]]
+            for name, p in (probes or {}).items()
+        }
     result = {
         "parts": reports,
         "samples": samples,
@@ -423,6 +440,8 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capt
         "passed": first is None and not uncertain,
         "scope": "Sampled volume only. Clearance, retention and physical fit untested.",
     }
+    if probes:
+        result["probe_samples"] = measured
     if capture and (parts := preview(shapes)):
         distance = first if first is not None else (uncertain[0] if uncertain else travel_mm)
         at = next(s["overlap_mm3"] for s in samples if s["mm"] == distance)
@@ -431,7 +450,7 @@ def motion(moving, fixed, axis, travel_mm, step_mm, expected, reverse_mm=0, capt
             "moving": moving,
             "axis": axis,
             "mm": distance,
-            "offset": list(vector * distance),
+            "offset": list(offset(axis, distance)),
             "uncertain": distance in uncertain,
             "blocked": [k for k, v in at.items() if v is not None and v > 1e-4],
         }
