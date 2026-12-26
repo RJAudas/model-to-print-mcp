@@ -111,9 +111,10 @@ def confirm_settings(candidate, sliced, result):
         settings, objects = read_project(project, editable=True)
         actual, reopened = read_project(archive, editable=False)
         ranges = "Metadata/layer_config_ranges.xml"
-        if ranges in project.namelist() or ranges in archive.namelist():
-            if project.read(ranges) != archive.read(ranges):
-                raise ValueError("Studio changed layer overrides.")
+        if (
+            ranges in project.namelist() or ranges in archive.namelist()
+        ) and project.read(ranges) != archive.read(ranges):
+            raise ValueError("Studio changed layer overrides.")
     if (
         settings != actual
         or objects != reopened
