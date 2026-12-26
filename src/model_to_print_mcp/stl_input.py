@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from anyio import CancelScope
+
 from . import handoff, studio
 from .settings import setting
 from .slice_queue import cancelled, check_cancelled
@@ -125,6 +127,18 @@ def stage(batch, folder, source, units, expected, loads, build, marks):
     return result, inventory
 
 
+async def drain_worker(worker):
+    # MCP cancels the whole AnyIO scope. Repeated cancellation must not
+    # tear down staging while Studio still uses it.
+    with CancelScope(shield=True):
+        finished = asyncio.gather(worker, return_exceptions=True)
+        while not finished.done():
+            try:
+                await asyncio.shield(finished)
+            except asyncio.CancelledError:
+                continue
+
+
 async def prepare(source, units, expected, loads, folder, build, marks):
     root = Path(setting("OUTPUT") or "")
     if not root.is_absolute() or str(root).startswith(("\\", "//")):
@@ -148,7 +162,7 @@ async def prepare(source, units, expected, loads, folder, build, marks):
                     result, inventory = await asyncio.shield(worker)
                 except asyncio.CancelledError:
                     stop.set()
-                    await asyncio.gather(worker, return_exceptions=True)
+                    await drain_worker(worker)
                     raise
             finally:
                 cancelled.reset(token)

@@ -7,12 +7,14 @@ import threading
 from contextlib import asynccontextmanager
 from zipfile import ZipFile
 
+import anyio
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from test_orientation import prism
 from test_policy import StandIn
 
 from model_to_print_mcp import handoff, server, studio
+from model_to_print_mcp.slice_queue import cancelled
 from model_to_print_mcp.stl_input import check_bed_face
 from model_to_print_mcp.validation.bed import facets
 from model_to_print_mcp.validation.mesh import measure, millimeters
@@ -291,6 +293,39 @@ def test_cancelled_worker_cannot_release(source, tmp_path, monkeypatch):
 
     monkeypatch.setattr(studio, "make_project", delayed)
     asyncio.run(exercise())
+    assert not list((tmp_path / "out").iterdir())
+
+
+def test_mcp_cancellation_preserves_staging_until_worker_exits(source, tmp_path, monkeypatch):
+    started, resume = threading.Event(), threading.Event()
+    observed = []
+
+    def delayed(batch, *args, **kwargs):
+        result = picture(batch, *args, **kwargs)
+        started.set()
+        assert resume.wait(5)
+        observed.append((cancelled.get().is_set(), (batch / "part-1.stl").is_file()))
+        return result
+
+    async def request(*, task_status):
+        with anyio.CancelScope() as scope:
+            task_status.started(scope)
+            await server.prepare_stl(**REQUEST)
+        observed.append("request ended")
+
+    async def exercise():
+        async with anyio.create_task_group() as group:
+            scope = await group.start(request)
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                scope.cancel()
+                await anyio.wait_all_tasks_blocked()
+            finally:
+                resume.set()
+
+    monkeypatch.setattr(studio, "make_project", delayed)
+    asyncio.run(exercise())
+    assert observed == [(True, True), "request ended"]
     assert not list((tmp_path / "out").iterdir())
 
 
