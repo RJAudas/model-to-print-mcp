@@ -305,10 +305,12 @@ async def export_stl(
     accepts a negative direction. A required profile takes precedence over a pose.
     Studio checks inside bends layer by layer. Add wall_bends by ID for critical
     turns, using before, corner, after in print XY from the part's lower bounds,
-    material_side (left or right) and optional z_range_mm. Return the 3MF for the
-    maker. Stored overrides and CLI slices do not verify desktop settings. Set
-    preview for print pose and sampled wall diagrams. Use inspect_scene with the
-    returned evidence.id for later previews, never repeat an export to get an image.
+    material_side (left or right) and optional z_range_mm. Place before and after
+    about 3 nozzle diameters from the corner, within 1.5 to 12 diameters each.
+    Return the 3MF for the maker. Stored overrides and CLI slices do not verify
+    desktop settings. Set preview for print pose and sampled wall diagrams. Use
+    inspect_scene with the returned evidence.id for later previews, never repeat
+    an export to get an image.
     """
     service = session(ctx)
     async with service.serial():

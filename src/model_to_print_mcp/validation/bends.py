@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from .sections import POSITION_TOLERANCE
+from .slice import SliceError
 
 WALL_SEPARATION = 0.35  # Nozzle diameters between independent wall paths.
 OUTER_DEPTH = 1.55  # Maximum outer wall depth in nozzle diameters.
@@ -37,7 +38,7 @@ class Unmeasurable:
 def specified(before, corner, after, side, diameter):
     u, v = corner - before, after - corner
     if not all(1.5 * diameter <= abs(d) <= 12 * diameter for d in (u, v)):
-        raise ValueError("Place bend probes 1.5 to 12 nozzle diameters from the corner.")
+        raise SliceError("Place bend probes 1.5 to 12 nozzle diameters from the corner.")
     a, b = unit(u), unit(v)
     if abs((a.conjugate() * b).real) > 0.985 or side not in ("left", "right"):
         raise ValueError("Use a real turn and specify which side contains material.")

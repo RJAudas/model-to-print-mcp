@@ -239,6 +239,18 @@ def test_untagged_full_circle_is_local_to_object_and_layer():
     ]
 
 
+def test_reopen_reports_invalid_bend_spacing(tmp_path, monkeypatch):
+    p = project(tmp_path)
+    monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "private"))
+    far = WallBend(before=[13, 3], corner=[3, 3], after=[3, 10], material_side="left")
+    with pytest.raises(SliceError, match=r"Place bend probes 1\.5 to 12 nozzle diameters"):
+        with stage_errors(tmp_path, "reopen", []):
+            verify_walls(p, tmp_path, {"angle": [far]})
+
+    (report,) = verify_walls(p, tmp_path, {"angle": [MARK]})
+    assert report["requested_checks"] == report["layers"] == 4
+
+
 def test_every_failed_turn_survives_managed_refusal(tmp_path, monkeypatch):
     p = tapered_entry(tmp_path, 4.2, cut=True)
     monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "private"))
