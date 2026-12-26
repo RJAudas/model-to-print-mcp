@@ -13,6 +13,15 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def inventory(batch):
+    """Detect replacement during the last live check without hashing large archives again."""
+    result = {}
+    for path in batch.iterdir():
+        stat = path.lstat()
+        result[path.name] = (stat.st_ino, stat.st_mode, stat.st_size, stat.st_mtime_ns)
+    return result
+
+
 def encode(data):
     return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
@@ -55,7 +64,7 @@ def readme(index):
     return ("\n".join(lines) + "\n").encode()
 
 
-def stage(batch, folder, job_id, review, approval, files, project):
+def stage(batch, folder, job_id, review, approval, files, project, stls):
     """Use local filenames in the portable records and output-relative paths in MCP."""
     editable, sliced = f"{folder}.3mf", f"{folder}.gcode.3mf"
     hashes = project["sha256"]
@@ -66,6 +75,7 @@ def stage(batch, folder, job_id, review, approval, files, project):
         or project["path"] != f"{folder}/{editable}"
         or project["slice_path"] != f"{folder}/{sliced}"
         or len(reports) != len(files)
+        or by_name.keys() != stls.keys()
         or set(by_name) != {Path(item["path"]).name for item in files}
     ):
         raise ValueError("Incomplete handoff for this export.")
@@ -113,8 +123,9 @@ def stage(batch, folder, job_id, review, approval, files, project):
         (batch / name).write_bytes(data)
 
     # Recheck the final staged bytes, including both links back to the passing attempt.
-    expected = {**hashes, **{k: hashlib.sha256(v).hexdigest() for k, v in records.items()}}
-    if {p.name for p in batch.iterdir()} != (expected.keys() | by_name.keys()) or any(
+    expected = {**stls, **hashes, **{k: hashlib.sha256(v).hexdigest() for k, v in records.items()}}
+    staged = inventory(batch)
+    if staged.keys() != expected.keys() or any(
         digest(batch / name) != value for name, value in expected.items()
     ):
         raise ValueError("Handoff files changed before release.")
@@ -123,3 +134,4 @@ def stage(batch, folder, job_id, review, approval, files, project):
         scene_index_path=f"{folder}/scene-index.json",
         wall_evidence_path=f"{folder}/wall-evidence.json",
     )
+    return staged

@@ -612,17 +612,19 @@ def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, two_p
 
 
 @pytest.mark.parametrize("changed", ["1", "3"])
-def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
+def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, two_plate_studio, changed):
     key = job(service)
     service.lab.fail_motion = False
     assert sample(service, key)["passed"]
 
-    def sliced(*args, before_slice):
-        before_slice()
-        service.lab.parts[changed]["fingerprint"] = "edited"
-        return {"status": "sliced"}
+    def simulate(studio, work, output, args, deadline):
+        project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        else:
+            service.lab.parts[changed]["fingerprint"] = "edited"
 
-    monkeypatch.setattr("model_to_print_mcp.studio.make_project", sliced)
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
     with pytest.raises(ValueError, match="changed while slicing"):
         run(service.export(key, "stale"))
     assert not list((tmp_path / "out").iterdir())
@@ -1004,17 +1006,37 @@ def test_reviewed_handoff_tracks_final_attempt(service, tmp_path, monkeypatch, t
 
 
 @pytest.mark.parametrize(
-    "fault", ["slice", "verification", "write", "missing", "swap", "record", "rename"]
+    "fault",
+    [
+        "slice",
+        "verification",
+        "write",
+        "missing",
+        "swap",
+        "record",
+        "rename",
+        "project_edit",
+        "slice_edit",
+        "live_edit",
+        "stl_edit",
+        "last_check",
+        "no_archive",
+    ],
 )
 def test_failed_handoff_preserves_prior_batch(
     service, tmp_path, monkeypatch, two_plate_studio, fault
 ):
+    from model_to_print_mcp import studio
+
     def simulate(studio, work, output, args, deadline):
         p = project(output, 2, studio=True)
         if output.name == "draft":
             (output / "slice.3mf").rename(output / "draft.3mf")
         elif fail and fault == "slice":
             (output / "result.json").write_text('{"return_code": -18}')
+            (output / "slice.3mf").unlink()
+        elif fail and fault == "no_archive":
+            (output / "slice.3mf").unlink()
         elif fail and fault == "verification":
             (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
             companion(p, studio=True)
@@ -1033,6 +1055,31 @@ def test_failed_handoff_preserves_prior_batch(
     key = job(service)
     fail = True
     write, rename = Path.write_bytes, Path.rename
+    prepare, verify = studio.prepare_copy, studio.verify_walls
+    recheck = service.recheck
+
+    async def check_then_change(job_id, checks, when):
+        await recheck(job_id, checks, when)
+        if when == "while slicing" and fault == "last_check":
+            next(out.glob(".staging-*/batch/next.gcode.3mf")).write_bytes(b"changed")
+
+    def prepare_then_change(*args):
+        result = prepare(*args)
+        if fault == "project_edit":
+            path = result[0]
+            with ZipFile(path) as z:
+                files = {name: z.read(name) for name in z.namelist()}
+            files[SETTINGS] = json.dumps(json.loads(files[SETTINGS]) | {"wall_loops": "8"})
+            with ZipFile(path, "w") as z:
+                for name, content in files.items():
+                    z.writestr(name, content)
+        return result
+
+    def verify_then_change(*args, **kwargs):
+        reports = verify(*args, **kwargs)
+        if fault == "slice_edit":
+            kwargs["archive_path"].write_bytes(b"changed")
+        return reports
 
     def interrupt(path, data):
         if path.name == "README.md":
@@ -1045,6 +1092,10 @@ def test_failed_handoff_preserves_prior_batch(
                 shutil.copyfile(path.parent / "next.3mf", path.parent / "next.gcode.3mf")
             if fault == "record":
                 write(path.parent / "scene-index.json", b"{}")
+            if fault == "live_edit":
+                service.lab.parts["1"]["fingerprint"] = "moved"
+            if fault == "stl_edit":
+                write(path.parent / "part-1.stl", b"changed")
         return write(path, data)
 
     def release(path, target):
@@ -1055,12 +1106,22 @@ def test_failed_handoff_preserves_prior_batch(
     with monkeypatch.context() as patch:
         patch.setattr(Path, "write_bytes", interrupt)
         patch.setattr(Path, "rename", release)
-        error = InterruptedWall if fault == "verification" else ValueError
+        patch.setattr(studio, "prepare_copy", prepare_then_change)
+        patch.setattr(studio, "verify_walls", verify_then_change)
+        patch.setattr(service, "recheck", check_then_change)
+        error = {
+            "verification": InterruptedWall,
+            "slice": studio.SliceError,
+            "no_archive": UnverifiedPlacement,
+        }.get(fault, ValueError)
         with pytest.raises(error, match="-18" if fault == "slice" else None) as exc:
             run(service.export(key, "next"))
         assert "private-sentinel" not in str(exc.value)
     assert snapshot() == prior
     fail = False
+    if fault == "live_edit":
+        assert key not in service.jobs
+        key = job(service)
     result = run(service.export(key, "next"))
     latest = json.loads((out / "next/scene-index.json").read_bytes())
     assert latest["revision"] == result["review"]["revision"] != direct["revision"]
