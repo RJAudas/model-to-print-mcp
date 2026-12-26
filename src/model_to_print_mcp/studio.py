@@ -125,7 +125,7 @@ def validate_slice(folder, records, plates):
         raise SliceError("Studio skipped a part.")
 
 
-def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None):
+def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None, thumbnails=None):
     candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
     overrides = {
         part.filename: part.wall_loops
@@ -139,7 +139,7 @@ def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None):
     with ZipFile(candidate) as z:
         settings = json.loads(z.read(SETTINGS))
         if color_plates:
-            check_layout(z, color_plates, inputs["filament"])
+            check_layout(z, color_plates, inputs["filament"], thumbnails=thumbnails)
         if (
             settings.get("printer_settings_id") != inputs["machine"]["name"]
             or settings.get("print_settings_id") != inputs["process"]["name"]
@@ -252,8 +252,11 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
             model = ET.fromstring(archive.read("3D/3dmodel.model"))
             if len(model.findall("{*}build/{*}item")) != len(files):
                 raise SliceError("Incomplete 3MF.")
+            thumbnails = None
             if color_plates:
-                check_layout(archive, color_plates, inputs["filament"], draft=True, sliced=True)
+                thumbnails = check_layout(
+                    archive, color_plates, inputs["filament"], draft=True, sliced=True
+                )
             names = [obj["name"] for p in plates for obj in p["objects"]]
             if sorted(names) != sorted(Path(r["path"]).name for r in draft_records):
                 raise SliceError("Studio did not slice the complete batch.")
@@ -261,7 +264,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                 check_member(archive, gcode_path(draft, plate))
         editable(path, source, color_plates)
         candidate, settings, project_hash = prepare_copy(
-            work, source, inputs, reference, False, color_plates
+            work, source, inputs, reference, False, color_plates, thumbnails
         )
 
     def inspect_copy(name, candidate, settings, project_hash):
@@ -288,7 +291,9 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
             def validate(plates):
                 if color_plates:
                     with ZipFile(archive) as z:
-                        check_layout(z, color_plates, inputs["filament"], sliced=True)
+                        check_layout(
+                            z, color_plates, inputs["filament"], sliced=True, thumbnails=thumbnails
+                        )
                 return validate_slice(test, records, plates)
 
             reports = verify_walls(
@@ -327,7 +332,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
         adjusted = True
         with stage_errors(work, "rear preparation", records):
             candidate, settings, project_hash = prepare_copy(
-                work, source, inputs, reference, True, color_plates
+                work, source, inputs, reference, True, color_plates, thumbnails
             )
         reports, by_name, hashes = inspect_copy("rear", candidate, settings, project_hash)
     for item in records:

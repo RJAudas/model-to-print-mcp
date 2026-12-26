@@ -90,7 +90,7 @@ def restore_names(root, plates):
         raise SliceError("Missing color plate object.")
 
 
-def check_thumbnails(archive, metadata, number):
+def check_thumbnails(archive, metadata, number, color):
     files = {
         "thumbnail_file": f"Metadata/plate_{number}.png",
         "thumbnail_no_light_file": f"Metadata/plate_no_light_{number}.png",
@@ -99,13 +99,26 @@ def check_thumbnails(archive, metadata, number):
     }
     if any(metadata.get(key) != value for key, value in files.items()):
         raise SliceError(f"Incorrect thumbnail links on plate {number}.")
+    previews = {}
     for name in [*files.values(), f"Metadata/plate_{number}_small.png"]:
-        with Image.open(BytesIO(archive.read(name)), formats=["PNG"]) as image:
+        previews[name] = archive.read(name)
+        with Image.open(BytesIO(previews[name]), formats=["PNG"]) as image:
             if not image.getbbox():
                 raise SliceError(f"Empty thumbnail on plate {number}.")
+            if name == files["thumbnail_no_light_file"]:
+                # Studio's unlit preview encodes slot 1 as alpha 255, slot 2 as
+                # 254. It can lift very dark colors to 20% gray for visibility.
+                rgb = tuple(bytes.fromhex(color[1:]))
+                allowed = {(*rgb, 256 - number)}
+                if max(rgb) <= 51:
+                    allowed.add((51, 51, 51, 256 - number))
+                pixels = image.convert("RGBA").getcolors(image.width * image.height)
+                if any(pixel[3] and pixel not in allowed for _, pixel in pixels):
+                    raise SliceError(f"Thumbnail does not match the color on plate {number}.")
+    return previews
 
 
-def check_layout(archive, plates, filament, *, draft=False, sliced=False):
+def check_layout(archive, plates, filament, *, draft=False, sliced=False, thumbnails=None):
     """Check color identity separately from the wall checker's placement and geometry checks."""
     settings = json.loads(archive.read(SETTINGS))
     if (
@@ -119,6 +132,7 @@ def check_layout(archive, plates, filament, *, draft=False, sliced=False):
         raise SliceError("Studio changed the two filament slots.")
     root = ET.fromstring(archive.read("Metadata/model_settings.config"))
     objects = {obj.attrib["id"]: obj for obj in root.findall("object")}
+    previews = {}
     for number, (plate, node) in enumerate(zip(plates, root.findall("plate"), strict=True), 1):
         info = identity(node)
         if (
@@ -128,7 +142,7 @@ def check_layout(archive, plates, filament, *, draft=False, sliced=False):
             or info["filament_volume_maps"] != "0 0"
         ):
             raise SliceError(f"Studio changed plate {number} or its material map.")
-        check_thumbnails(archive, info, number)
+        previews.update(check_thumbnails(archive, info, number, plate.color))
         expected = {p.alias if draft else p.filename: p for p in plate.parts}
         for instance in node.findall("model_instance"):
             obj = objects.pop(identity(instance)["object_id"])
@@ -156,3 +170,6 @@ def check_layout(archive, plates, filament, *, draft=False, sliced=False):
                 raise SliceError(f"Plate {number} sliced with an unexpected filament.")
     if objects:
         raise SliceError("Unexpected objects in color project.")
+    if thumbnails is not None and previews != thumbnails:
+        raise SliceError("Studio changed the plate thumbnails.")
+    return previews

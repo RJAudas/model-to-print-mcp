@@ -81,6 +81,12 @@ def test_draft_uses_only_checked_files(tmp_path):
         assembly_args(layout, batch, draft, "7")
 
 
+def thumbnail(rgb, slot):
+    buf = BytesIO()
+    Image.new("RGBA", (8, 8), (*rgb, 256 - slot)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def archive_data():
     config = ET.Element("config")
     data = {}
@@ -109,8 +115,7 @@ def archive_data():
                 add(obj, wall_loops="6")
             add(ET.SubElement(obj, "part"), source_file=f"part-{key}.stl", name=f"part-{key}_1")
             add(ET.SubElement(plate, "model_instance"), object_id=key)
-        buf = BytesIO()
-        Image.new("RGB", (8, 8), "blue" if i == 1 else "red").save(buf, format="PNG")
+        png = thumbnail((0, 51, 153) if i == 1 else (204, 0, 0), i)
         for file in [
             f"plate_{i}",
             f"plate_{i}_small",
@@ -118,7 +123,7 @@ def archive_data():
             f"top_{i}",
             f"pick_{i}",
         ]:
-            data[f"Metadata/{file}.png"] = buf.getvalue()
+            data[f"Metadata/{file}.png"] = png
         data[f"Metadata/plate_{i}.json"] = json.dumps(
             {
                 "filament_ids": [i - 1],
@@ -154,14 +159,14 @@ def test_editable_preserves_transforms_thumbnails_and_only_requested_overrides(t
     data = archive_data()
     write(draft, data)
     with ZipFile(draft) as z:
-        check_layout(z, plates, MATERIAL, draft=True, sliced=True)
+        previews = check_layout(z, plates, MATERIAL, draft=True, sliced=True)
     editable(draft, source, plates)
     for unrelated in (None, {"part-3.stl": 6}, {"part-42.stl": 5}):
         with pytest.raises(ValueError, match="Conflicting local override"):
             prepare_project(source, target, object_walls=unrelated)
     prepare_project(source, target, rear_seam=True, object_walls={"part-42.stl": 6})
     with ZipFile(target) as z:
-        check_layout(z, plates, MATERIAL)
+        check_layout(z, plates, MATERIAL, thumbnails=previews)
         settings = json.loads(z.read(SETTINGS))
         assert settings["seam_position"] == "back"
         assert settings["different_settings_to_system"][1:] == [
@@ -172,6 +177,25 @@ def test_editable_preserves_transforms_thumbnails_and_only_requested_overrides(t
         for key in data:
             if key.endswith((".model", ".png")):
                 assert z.read(key) == data[key]
+
+
+def test_dark_color_and_swapped_thumbnail_bytes(tmp_path):
+    plates = validate_layout([REQUEST[0] | {"color": "#000000"}, REQUEST[1]], IDS)
+    data = archive_data()
+    data[SETTINGS] = data[SETTINGS].replace("#003399", "#000000")
+    data["Metadata/plate_no_light_1.png"] = thumbnail((51, 51, 51), 1)
+    path = tmp_path / "black.3mf"
+    write(path, data)
+    with ZipFile(path) as z:
+        previews = check_layout(z, plates, MATERIAL, draft=True)
+    for kind in ("plate_no_light", "plate", "pick", "top"):
+        a, b = (f"Metadata/{kind}_{n}.png" for n in (1, 2))
+        swapped = tmp_path / f"{kind}.3mf"
+        write(swapped, data | {a: data[b], b: data[a]})
+        with ZipFile(swapped) as z, pytest.raises(ValueError, match="[Tt]humbnail"):
+            # Even the first draft must reject a different unlit plate image.
+            expected = None if kind == "plate_no_light" else previews
+            check_layout(z, plates, MATERIAL, draft=True, thumbnails=expected)
 
 
 @pytest.mark.parametrize(
