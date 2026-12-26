@@ -12,16 +12,23 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from .evidence import current
+from .instances import Router
 
 LIVE_TOOL = "execute_blender_code"
 
 
-def program(action, payload):
+def program(action, payload, claim=None):
     data = json.dumps([action, payload], allow_nan=False).encode()
-    encoded = base64.b64encode(data).decode("ascii")
+    encoded = None if action == "validate" else base64.b64encode(data).decode("ascii")
+    proof = base64.b64encode(json.dumps(claim, allow_nan=False).encode()).decode("ascii")
     folder = files(__package__ + ".blender")
-    source = folder.joinpath("core.py").read_text(encoding="utf8")
-    return source + "\nresult = run_request('" + encoded + "')\n"
+    source = "\n".join(
+        folder.joinpath(n).read_text(encoding="utf8") for n in ("core.py", "lease.py")
+    )
+    return source + (
+        f"\nresult = guarded(identity, run_request, {encoded!r}, "
+        f"json.loads(base64.b64decode('{proof}')))\n"
+    )
 
 
 def validate_schema(tools):
@@ -45,6 +52,8 @@ def unpack(reply):
     if not isinstance(value, dict) or not isinstance(value.get("ok"), bool):
         raise ConnectionError("Missing or malformed Lab result.")
     if not value["ok"]:
+        if value.get("stale"):
+            raise ConnectionError("Blender instance, project or reservation changed.")
         raise ValueError(str(value.get("error", "Blender refused the request.")))
     if not isinstance(value.get("data"), dict):
         raise ConnectionError("Invalid Blender data.")
@@ -55,14 +64,14 @@ class Lab:
     def __init__(self, session):
         self.session = session
 
-    async def call(self, action, **payload):
+    async def call(self, action, *, claim=None, **payload):
         evidence = current.get()
         capture = (
             evidence and action in ("check", "motion") and evidence.source["check"] != "export"
         )
         if capture:
             payload["capture"] = True
-        source = program(action, payload)
+        source = program(action, payload, claim)
         async with asyncio.timeout(70):
             reply = await self.session.call_tool(LIVE_TOOL, {"code": source})
         result = unpack(reply)
@@ -101,7 +110,11 @@ class LazyLab:
             self.ready.set()
 
     async def call(self, action, **payload):
-        if self.task is None or (self.task.done() and action == "inspect"):
+        # A failed initial connection can retry. A bound transport must report
+        # its loss so Session retires every job before a new inspection.
+        if self.task is None or (
+            self.task.done() and action == "inspect" and "claim" not in payload
+        ):
             self.failure = None
             self.ready.clear()
             self.task = asyncio.create_task(self.serve())
@@ -120,13 +133,13 @@ class LazyLab:
 
 
 @asynccontextmanager
-async def connect():
+async def bridge(port):
     exe = Path(os.environ["BLENDER_LAB_EXE"])
     if not exe.is_absolute() or not exe.is_file():
         raise RuntimeError("BLENDER_LAB_EXE must point to the Lab server executable.")
     env = {
         "BLENDER_MCP_HOST": "127.0.0.1",
-        "BLENDER_MCP_PORT": str(int(os.getenv("BLENDER_MCP_PORT", "9876"))),
+        "BLENDER_MCP_PORT": str(port),
     }
     params = StdioServerParameters(command=str(exe), env=env)
     async with stdio_client(params) as (rx, tx), ClientSession(rx, tx) as session:
@@ -134,3 +147,12 @@ async def connect():
             await session.initialize()
             validate_schema((await session.list_tools()).tools)
         yield Lab(session)
+
+
+@asynccontextmanager
+async def connect(*, lease_root=None):
+    router = Router(lambda port: LazyLab(lambda: bridge(port)), lease_root)
+    try:
+        yield router
+    finally:
+        await router.close()

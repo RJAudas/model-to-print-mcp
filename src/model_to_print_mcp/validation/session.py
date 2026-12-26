@@ -3,15 +3,12 @@
 import asyncio
 import json
 import math
-import os
 import re
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
-
-from filelock import FileLock, Timeout
 
 from ..evidence import History, current
 from ..settings import setting, state_directory
@@ -55,18 +52,12 @@ class Session:
         self.review_parts = set()
         self.state = state_directory()
         self.state.mkdir(parents=True, exist_ok=True)
-        self.lock = FileLock(
-            str(self.state / ("bridge-" + os.getenv("BLENDER_MCP_PORT", "9876") + ".lock"))
-        )
+        self.leased = False
 
     @asynccontextmanager
     async def serial(self):
         async with self.gate:
-            try:
-                with self.lock.acquire(timeout=0):
-                    yield
-            except Timeout as exc:
-                raise ValueError("Another operation is using this Blender instance.") from exc
+            yield
 
     async def request(self, action, **args):
         try:
@@ -86,8 +77,13 @@ class Session:
             )
             raise RuntimeError(status + "Check Lab and inspect again. " + str(exc)) from exc
 
-    async def inspect(self):
-        result = await self.request("inspect")
+    async def confirm(self):
+        # Journal and batch publication are local writes outside Blender's guard.
+        if self.leased:
+            await self.request("validate")
+
+    async def inspect(self, **selectors):
+        result = await self.request("inspect", **selectors)
         required = {
             "pid",
             "target_id",
@@ -107,6 +103,7 @@ class Session:
         )
         if not self.scene or any(self.scene[k] != result[k] for k in REVIEW_TARGET):
             self.jobs.clear()
+        self.leased = result.pop("_leased", False)
         self.scene = result
         return result
 
@@ -262,6 +259,7 @@ class Session:
         count = backward + forward + 1
         require(count * len(fixed) <= 512, "At most 512 part comparisons per request.")
         # Save obligations before geometry evaluation, which itself can disconnect.
+        await self.confirm()
         known = {p["id"]: p for p in self.scene["objects"]}
         known.update(job["parts"])
         require(all(k in known for k in participants), "Inspect again to identify every obstacle.")
@@ -479,6 +477,7 @@ class Session:
             try:
                 if staged is not None:
                     require(staged == handoff.inventory(batch), "Handoff changed before release.")
+                await self.confirm()
                 batch.rename(output_path(root, folder))
             except OSError:
                 raise ValueError(

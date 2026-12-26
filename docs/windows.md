@@ -70,7 +70,7 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 
 Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/model-to-print` to `$local/demo/.agents/skills/model-to-print`. Open a new local Codex session there. Confirm the enabled tools listed in the [README](../README.md).
 
-For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all five Blender tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. The bridge connects to one Blender instance. Switching window focus does not redirect it.
+For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all five Blender tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. Switching window focus does not redirect it. To use one configuration for several projects, see [independent Blender sessions](blender-sessions.md).
 
 ## Updating an existing installation
 
