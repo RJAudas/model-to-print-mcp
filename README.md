@@ -24,6 +24,12 @@ Start with the [README in the new export folder](docs/tools.md#studio-handoff). 
 
 If a check fails, the useful answer is specific. For example, “The carriage clears the rail through the sampled travel, but the first layer loses an outer wall at the bend.” That tells you where to investigate while keeping the requested fit intact.
 
+### Ask what would have helped
+
+In the chat where the agent did the work, ask `$model-to-print-feedback What would have made this job easier or improved the result?` The agent can flag a workaround even when the job succeeded. If nothing qualifies, it says so and stops. Feedback stays in the chat.
+
+To use this [optional feedback skill](skills/model-to-print-feedback/SKILL.md) in another Codex project, copy the `skills/model-to-print-feedback` folder to `.agents/skills/model-to-print-feedback` in that project before starting the design chat. Already working without the skill? Attach the linked `SKILL.md` to the same chat and ask the agent to use it.
+
 ## For agents
 
 The [optional maker skill](skills/model-to-print/SKILL.md) guides design and troubleshooting. The server enforces its checks even when the skill is absent.
