@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
@@ -37,15 +37,16 @@ def save(path, data):
 
 
 def git(root, *args):
-    return subprocess.check_output(
-        ["git", *args],
-        cwd=root,
-        stdin=subprocess.DEVNULL,
-        text=True,
-        timeout=60,
-        creationflags=FLAGS,
-        env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never"),
-    ).strip()
+    # A timed-out clone can leave transport helpers holding the temporary checkout.
+    cmd = ["git", *args]
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        code = run_step(cmd, cwd=root, env=env, timeout=60, stdout=out, stderr=err)
+        if code:
+            err.seek(0)
+            raise subprocess.CalledProcessError(code, cmd, stderr=err.read())
+        out.seek(0)
+        return out.read().decode().strip()
 
 
 def revision(root):
@@ -155,6 +156,136 @@ def verify_step(name, scratch):
                 raise ValueError(f"Invalid Studio launch evidence for {name}.")
 
 
+def run_step(cmd, *, cwd, env, timeout, stdout, stderr=None):
+    """Own the entire step, including workers that start their own nested jobs."""
+    # The scheduled runner also runs the initial uv sync, before pywin32 is installed.
+    import _winapi as win
+    import ctypes as ct
+    import msvcrt
+    from ctypes.wintypes import BOOL, DWORD, HANDLE
+
+    class ExtendedLimits(ct.Structure):
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, including the basic limits.
+        _fields_ = [
+            ("time_limits", ct.c_int64 * 2),
+            ("flags", DWORD),
+            ("working_set_limits", ct.c_size_t * 2),
+            ("process_limit", DWORD),
+            ("affinity", ct.c_size_t),
+            ("priority", DWORD),
+            ("scheduling", DWORD),
+            ("io_counters", ct.c_uint64 * 6),
+            ("memory_limits", ct.c_size_t * 4),
+        ]
+
+    def members(job):
+        # JobObjectBasicProcessIdList includes processes in nested jobs.
+        capacity = 16
+        while True:
+
+            class ProcessIds(ct.Structure):
+                _fields_ = [
+                    ("assigned", DWORD),
+                    ("count", DWORD),
+                    ("ids", ct.c_size_t * capacity),
+                ]
+
+            processes = ProcessIds()
+            if kernel.QueryInformationJobObject(
+                HANDLE(job), 3, ct.byref(processes), ct.sizeof(processes), None
+            ):
+                return processes.ids[: processes.count]
+            if ct.get_last_error() != 234:  # ERROR_MORE_DATA
+                raise ct.WinError(ct.get_last_error())
+            capacity *= 2
+
+    def stop_tree(job, stack):
+        # TerminateJobObject clears the active count before handles are
+        # released. Pin the processes first and wait for actual exit.
+        pending = []
+        try:
+            for pid in members(job):
+                try:
+                    rights = win.SYNCHRONIZE | 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
+                    handle = win.OpenProcess(rights, False, pid)
+                except OSError as exc:
+                    if exc.winerror == 87:  # Already exited.
+                        continue
+                    raise
+                stack.callback(win.CloseHandle, handle)
+                # A PID may have been reused since the snapshot.
+                owned = BOOL()
+                if not kernel.IsProcessInJob(HANDLE(handle), HANDLE(job), ct.byref(owned)):
+                    raise ct.WinError(ct.get_last_error())
+                if owned.value:
+                    pending.append(handle)
+        finally:
+            if not kernel.TerminateJobObject(HANDLE(job), 1):
+                raise ct.WinError(ct.get_last_error())
+            for handle in pending:
+                win.WaitForSingleObject(handle, win.INFINITE)
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = HANDLE
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        job = kernel.CreateJobObjectW(None, None)
+        if not job:
+            raise ct.WinError(ct.get_last_error())
+        stack.callback(win.CloseHandle, job)
+        limits = ExtendedLimits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel.SetInformationJobObject(HANDLE(job), 9, ct.byref(limits), ct.sizeof(limits)):
+            raise ct.WinError(ct.get_last_error())
+
+        def inherit(stream):
+            owner = win.GetCurrentProcess()
+            source = msvcrt.get_osfhandle(stream.fileno())
+            handle = win.DuplicateHandle(owner, source, owner, 0, True, win.DUPLICATE_SAME_ACCESS)
+            stack.callback(win.CloseHandle, handle)
+            return handle
+
+        stdin = inherit(stack.enter_context(open(os.devnull, "rb")))
+        out = inherit(stdout)
+        err = inherit(stderr) if stderr is not None else out
+        info = subprocess.STARTUPINFO(
+            dwFlags=win.STARTF_USESTDHANDLES,
+            hStdInput=stdin,
+            hStdOutput=out,
+            hStdError=err,
+            lpAttributeList={"handle_list": list({stdin, out, err})},
+        )
+        # Popen closes the primary thread handle. Keep it until assignment so
+        # there is no interval in which a child could escape the new job.
+        suspended = 0x00000004  # CREATE_SUSPENDED
+        proc, thread, _, _ = win.CreateProcess(
+            None,
+            subprocess.list2cmdline(cmd),
+            None,
+            None,
+            True,
+            FLAGS | suspended,
+            env,
+            str(cwd),
+            info,
+        )
+        stack.callback(win.CloseHandle, proc)
+        stack.callback(win.CloseHandle, thread)
+        if not kernel.AssignProcessToJobObject(HANDLE(job), HANDLE(proc)):
+            error = ct.WinError(ct.get_last_error())
+            win.TerminateProcess(proc, 1)
+            win.WaitForSingleObject(proc, win.INFINITE)
+            raise error
+        try:
+            if kernel.ResumeThread(HANDLE(thread)) == -1:
+                raise ct.WinError(ct.get_last_error())
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            if win.WaitForSingleObject(proc, remaining) == win.WAIT_TIMEOUT:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return win.GetExitCodeProcess(proc)
+        finally:
+            stop_tree(job, stack)
+
+
 def run_checks(root, state, full, report, start):
     settings = read(state / "settings.json")
     env = environment(settings, full)
@@ -172,17 +303,7 @@ def run_checks(root, state, full, report, start):
             log = state / f"{mode}-{name}.log"
             try:
                 with log.open("wb") as out:
-                    code = subprocess.run(
-                        cmd,
-                        check=False,
-                        cwd=root,
-                        env=env,
-                        timeout=timeout,
-                        stdin=subprocess.DEVNULL,
-                        stdout=out,
-                        stderr=subprocess.STDOUT,
-                        creationflags=FLAGS,
-                    ).returncode
+                    code = run_step(cmd, cwd=root, env=env, timeout=timeout, stdout=out)
                 if code:
                     report["status"] = "failed"
                     raise RuntimeError(f"{name} exited with {code}. See {log}")
