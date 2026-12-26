@@ -108,6 +108,7 @@ def test_scale_and_pose_preserve_source(source, tmp_path, monkeypatch, encoding)
         {"load_axes": ["-Y"]},
         {"expected_dimensions_mm": [1, 2]},
         {"expected_dimensions_mm": [1, 2, False]},
+        {"expected_dimensions_mm": ["4", "16", "12"]},
         {"wall_bends": [{"corner": [0, 1]}]},
         {"folder": "../bad"},
     ],
@@ -121,6 +122,9 @@ def test_schema_refuses_invalid_input(source, tmp_path, change):
 def test_required_fields():
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
     assert set(tools["prepare_stl"].inputSchema["required"]) == REQUEST.keys()
+    dims = tools["prepare_stl"].inputSchema["properties"]["expected_dimensions_mm"]
+    assert dims["minItems"] == dims["maxItems"] == 3
+    assert dims["items"]["type"] == "number" and dims["items"]["exclusiveMinimum"] == 0
 
 
 @pytest.mark.parametrize(

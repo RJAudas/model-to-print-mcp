@@ -94,7 +94,7 @@ Extent = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 async def prepare_stl(
     source: str,
     units: Literal["mm", "cm", "m", "in"],
-    expected_dimensions_mm: tuple[Extent, Extent, Extent],
+    expected_dimensions_mm: Annotated[list[Extent], Field(min_length=3, max_length=3)],
     load_axes: Annotated[list[Axis], Field(min_length=1, max_length=2)],
     folder: Annotated[Name, Field(description="Fresh output folder. " + NAME_RULE)],
     build_axis: Direction | None = None,
