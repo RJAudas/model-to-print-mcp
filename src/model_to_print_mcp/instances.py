@@ -152,10 +152,13 @@ async def dedicated(path):
             "--python-exit-code",
             "2",
             "--online-mode",
-            str(path),
+            *([str(path)] if path is not None else []),
             "--python",
             str(script),
         ]
+        if path is None:
+            blank = root / "New design.blend"
+            args.extend(["--", "--new-design", str(blank)])
         with (root / "host.log").open("xb") as log:
             proc = await asyncio.create_subprocess_exec(
                 *command(args, receipt),
@@ -178,6 +181,8 @@ async def dedicated(path):
                     pid = json.loads(receipt.read_bytes().splitlines()[0])["pid"]
                 if record["pid"] != pid or record["host"] != env["MODEL_TO_PRINT_HOST_ID"]:
                     raise ConnectionError("Unexpected dedicated Blender process.")
+                if path is None:
+                    record["file"] = blank
                 yield record
             finally:
                 proc.stdin.close()
@@ -214,24 +219,32 @@ class Router:
             raise ConnectionError("The Blender instance exited.")
         return bridge, info
 
-    async def bind(self, selectors):
+    async def choose(self, stack, selectors):
         automatic = "MODEL_TO_PRINT_PROJECTS" in os.environ
+        live = []
+        for port, record in endpoints(automatic).items():
+            live.append(await self.discover(stack, port, record))
+        saved = projects() if automatic else []
+        choice = select([info for _, info in live], saved, **selectors)
+        selected = None
+        for bridge, info in live:
+            if info is choice:
+                selected = bridge
+            else:
+                await bridge.close()
+        return selected, choice
+
+    async def bind(self, selectors, *, new_design=False):
         async with AsyncExitStack() as host, AsyncExitStack() as stack:
-            live = []
-            for port, record in endpoints(automatic).items():
-                live.append(await self.discover(stack, port, record))
-            saved = projects() if automatic else []
-            choice = select([info for _, info in live], saved, **selectors)
-            for bridge, info in live:
-                if info is choice:
-                    self.bridge = bridge
-                else:
-                    await bridge.close()
-            launch = isinstance(choice, Path)
-            if launch:
+            bridge, choice = (None, None) if new_design else await self.choose(stack, selectors)
+            record = None
+            if bridge is None:
                 before = stamp(choice)
                 record = await host.enter_async_context(dedicated(choice))
-                self.bridge, info = await self.discover(stack, record["port"], record)
+                if new_design:
+                    choice = record["file"]
+                    before = stamp(choice)
+                bridge, info = await self.discover(stack, record["port"], record)
                 if (
                     not info["background"]
                     or Path(info["file"]) != choice
@@ -242,12 +255,19 @@ class Router:
                         "Dedicated Blender loaded an unexpected project or scene."
                     )
                 choice = info
-            try:
-                claim = self.lease.enter_context(reserve(choice, self.lease_root))
-            except Busy as exc:
-                raise ValueError(str(exc)) from exc
+            # Keep the source bound until its replacement is ready and reserved.
+            with ExitStack() as lease:
+                try:
+                    claim = lease.enter_context(reserve(choice, self.lease_root))
+                except Busy as exc:
+                    raise ValueError(str(exc)) from exc
+                if new_design:
+                    await self.call("validate")
+                    await self.close()
+                self.lease = lease.pop_all()
             self.claim = claim
-            if launch:
+            self.bridge = bridge
+            if record is not None:
                 self.private = record
                 self.owner = host.pop_all()
             self.resources = stack.pop_all()
@@ -260,7 +280,16 @@ class Router:
         self.lease.close()
 
     async def call(self, action, **payload):
-        if self.claim is None:
+        source = payload.pop("new_design_from", None)
+        if source is not None:
+            if action != "inspect" or any(v is not None for v in payload.values()):
+                raise ValueError("Use new_design_from alone after inspecting the unsaved scene.")
+            current = self.claim and self.claim["identity"]
+            if not current or current["file"] or current["target_id"] != source:
+                raise ValueError("Expected the current unsaved scene's target_id.")
+            await self.call("validate")
+            await self.bind({}, new_design=True)
+        elif self.claim is None:
             if action != "inspect":
                 raise ConnectionError("Inspect the intended Blender project first.")
             await self.bind(payload)

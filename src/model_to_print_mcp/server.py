@@ -123,13 +123,19 @@ async def inspect_scene(
     project: str | None = None,
     scene: str | None = None,
     pid: int | None = None,
+    new_design_from: ID | None = None,
 ) -> Result:
-    """Read the active Blender file, scene, units, selection and object IDs without editing.
+    """Inspect the Blender file, scene, units, selection and object IDs.
 
     To select an intended project, give its .blend filename (no path). Prefer a live
     match. With MODEL_TO_PRINT_PROJECTS a saved project can open in a private
     background instance. Use scene or pid to resolve ambiguous live matches.
-    The first inspection reserves the instance and file until the session ends.
+    The first inspection reserves the instance and file. If file is empty and the
+    maker wants a new independent part, call again with only new_design_from set
+    to the inspected target_id. This leaves the unsaved scene untouched and binds
+    the session to a new temporary blank metric project in background Blender.
+    Use its returned target_id. Export before the session ends. Never switch for
+    work on existing parts or a specified target.
     Use objects[].dimensions_mm for evaluated mesh extents along world X, Y and Z,
     including when sizing a mating part. Null means unavailable. These are overall
     dimensions, not internal gaps. Match the file and scene before using target_id.
@@ -142,7 +148,11 @@ async def inspect_scene(
     async with service.serial():
         if evidence_id is not None:
             return service.evidence.find(evidence_id)
-        return respond(await service.inspect(project=project, scene=scene, pid=pid))
+        return respond(
+            await service.inspect(
+                project=project, scene=scene, pid=pid, new_design_from=new_design_from
+            )
+        )
 
 
 @mcp.tool()

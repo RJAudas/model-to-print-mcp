@@ -258,6 +258,96 @@ def test_mixed_discovery_prefers_configured_live_model_and_never_falls_back(fold
     asyncio.run(run())
 
 
+def test_new_design_requires_current_unsaved_scene_and_owns_only_its_blank(folder, monkeypatch):
+    monkeypatch.setenv("BLENDER_MCP_PORT", "45555")
+    original = Bridge(identity(""))
+    blank = folder.parent / "New design.blend"
+    blank.touch()
+    design = Bridge(dict(identity(blank, 13), target_id="c" * 32, host="new"))
+    ports = {45555: original, 45556: design}
+    started = []
+
+    @asynccontextmanager
+    async def launch(path):
+        assert path is None  # Never use either saved project in the trusted directory.
+        started.append("launch")
+        try:
+            yield {"pid": 13, "port": 45556, "host": "new", "file": blank}
+        finally:
+            started.append("close")
+
+    monkeypatch.setattr(instances, "dedicated", launch)
+
+    async def run():
+        router = instances.Router(ports.__getitem__)
+        service = Session(router)
+        try:
+            with pytest.raises(ValueError, match="unsaved"):
+                await service.inspect(new_design_from=original.info["target_id"])
+            source = (await service.inspect())["target_id"]
+            assert service.scene["file"] == ""
+            with pytest.raises(ValueError, match="unsaved"):
+                await service.inspect(new_design_from="d" * 32)
+            with pytest.raises(ValueError, match="alone"):
+                await service.inspect(new_design_from=source, project="A.blend")
+            with pytest.raises(ValueError, match="different"):
+                await service.inspect(project="A.blend")
+            assert not started
+            result = await service.inspect(new_design_from=source)
+            assert result["file"] == str(blank) and result["pid"] == 13
+            assert result["target_id"] != source and await service.inspect() == result
+            with pytest.raises(ValueError, match="unsaved"):
+                await service.inspect(new_design_from=result["target_id"])
+            with pytest.raises(ValueError, match="correct scene"):
+                await service.create(source)
+            assert set(original.calls) == {"probe", "inspect", "validate"}
+            with (
+                lease.reserve(original.info),
+                pytest.raises(lease.Busy),
+                lease.reserve(design.info),
+            ):
+                pytest.fail("Design lease lost")
+            assert started == ["launch"]
+        finally:
+            await router.close()
+        assert started == ["launch", "close"]
+        with lease.reserve(design.info):
+            pass
+
+    asyncio.run(run())
+
+
+def test_new_design_cannot_redirect_on_failed_launch_or_stale_source(folder, monkeypatch):
+    monkeypatch.setenv("BLENDER_MCP_PORT", "45555")
+    original = Bridge(identity(""))
+    launches = []
+
+    @asynccontextmanager
+    async def unavailable(path):
+        launches.append(path)
+        raise ValueError("Missing Blender")
+        yield
+
+    monkeypatch.setattr(instances, "dedicated", unavailable)
+
+    async def run():
+        router = instances.Router(lambda port: original)
+        try:
+            scene = await router.call("inspect")
+            source = scene["target_id"]
+            with pytest.raises(ValueError, match="Missing Blender"):
+                await router.call("inspect", new_design_from=source)
+            assert await router.call("inspect") == scene
+            original.info["load"] = "changed"
+            with pytest.raises(ConnectionError, match="stale"):
+                await router.call("inspect", new_design_from=source)
+            assert launches == [None] and router.claim is None
+        finally:
+            await router.close()
+
+    asyncio.run(run())
+
+
 def test_transport_exit_between_approval_and_inspect_retires_the_job(folder, monkeypatch):
     monkeypatch.setenv("BLENDER_MCP_PORT", "45555")
     bridge = Bridge(identity(folder / "A.blend"))
