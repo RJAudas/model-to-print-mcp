@@ -17,20 +17,25 @@ def rectangle(run):
     perimeter = 2 * (right - left + top - bottom)
     gap = math.dist(run[0], run[-1])
     if (
-        gap > 0.1
+        left >= right
+        or bottom >= top
+        or gap > 0.1
         or abs(math.fsum(math.dist(a, b) for a, b in pairwise(run)) + gap - perimeter) > EPS
     ):
         raise ValueError("Incomplete or repeated wall circuit.")
     directions = set()
+    faces = set()
     for (x, y), (u, v) in pairwise(run):
         if x == u and x in (left, right):
             directions.add((v > y) == (x == right))
+            faces.add(("x", x))
         elif y == v and y in (bottom, top):
             directions.add((u > x) == (y == bottom))
+            faces.add(("y", y))
         else:
             raise ValueError("Wall detours from a rectangular face.")
-    if len(directions) != 1:
-        raise ValueError("Wall reverses within a circuit.")
+    if len(directions) != 1 or len(faces) != 4:
+        raise ValueError("Expected one direction along all four faces of a wall circuit.")
     return left, bottom, right, top
 
 
@@ -67,6 +72,8 @@ def deposits(stream, parts):
     wiping = False
     for raw in stream:
         line = raw.strip()
+        if line.startswith("M221") and line.partition(";")[0].split() != ["M221", "S100"]:
+            raise ValueError("Unsupported extrusion flow override.")
         if line == "; CHANGE_LAYER":
             index += 1
             label = feature = None

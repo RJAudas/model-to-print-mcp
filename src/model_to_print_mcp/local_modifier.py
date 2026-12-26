@@ -83,6 +83,7 @@ def workspace(destination, result):
     parent = destination.resolve().parent
     staged = parent / f".{uuid4().hex}.tmp"
     linked = False
+    failure = None
     try:
         with TemporaryDirectory(dir=parent) as tmp:
             candidate = Path(tmp) / "collar.3mf"
@@ -90,13 +91,19 @@ def workspace(destination, result):
             os.link(candidate, staged)
             linked = True
         os.link(staged, destination)
+    except OSError as exc:
+        failure = exc
+        raise
     finally:
         if linked:
             try:
                 staged.unlink()
             except OSError:
                 # The publication outcome is final even if the extra link is locked.
-                result["cleanup_warning"] = f"Remove the extra private link {staged.name}."
+                warning = f"Remove the extra private link {staged.name}."
+                if failure is not None:
+                    raise OSError(f"{failure} {warning}") from failure
+                result["cleanup_warning"] = warning
 
 
 def reinforce(source, destination, band):

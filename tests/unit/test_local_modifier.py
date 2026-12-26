@@ -8,7 +8,7 @@ from zipfile import ZipFile
 import pytest
 
 from model_to_print_mcp import local_modifier
-from model_to_print_mcp.modifier_paths import compare, measure
+from model_to_print_mcp.modifier_paths import compare, measure, rectangle
 from model_to_print_mcp.modifier_project import (
     CONFIG,
     MODEL,
@@ -117,6 +117,7 @@ def test_one_editable_component_with_no_new_solid(sample, tmp_path):
         (MODEL, b"8.0 6.0 0.6", b"8.0 6.0 0.7"),
         (MODEL, b"</build>", b'<item objectid="5"/></build>'),
         (CONFIG, b"modifier_part", b"normal_part"),
+        (CONFIG, b"<plate>", b'<plate><metadata key="print_sequence" value="by object"/>'),
         (CONFIG, b'wall_loops" value="6"', b'wall_loops" value="3"'),
         (CONFIG, b'part id="5"', b'part id="7"'),
         (CONFIG, b'matrix" value="1 ', b'matrix" value="2 '),
@@ -176,18 +177,19 @@ def test_studio_cleanup_failure_blocks_publication(tmp_path, monkeypatch):
             raise OSError("locked Studio file")
 
     monkeypatch.setattr(local_modifier, "TemporaryDirectory", locked)
-    with pytest.raises(OSError, match="locked Studio"):
-        with local_modifier.workspace(tmp_path / "local.3mf", {}) as (_, candidate):
-            candidate.write_bytes(b"verified")
+    with (
+        pytest.raises(OSError, match="locked Studio"),
+        local_modifier.workspace(tmp_path / "local.3mf", {}) as (_, candidate),
+    ):
+        candidate.write_bytes(b"verified")
     assert not list(tmp_path.iterdir())
 
 
 def test_concurrent_destination_kept(tmp_path):
     target = tmp_path / "local.3mf"
-    with pytest.raises(FileExistsError):
-        with local_modifier.workspace(target, {}) as (_, candidate):
-            candidate.write_bytes(b"verified")
-            target.write_bytes(b"someone else's project")
+    with pytest.raises(FileExistsError), local_modifier.workspace(target, {}) as (_, candidate):
+        candidate.write_bytes(b"verified")
+        target.write_bytes(b"someone else's project")
     assert target.read_bytes() == b"someone else's project"
     assert list(tmp_path.iterdir()) == [target]
 
@@ -206,6 +208,31 @@ def test_locked_extra_link_warns_after_publication(tmp_path, monkeypatch):
     assert target.read_bytes() == b"verified"
     (link,) = tmp_path.glob("*.tmp")
     assert link.name in result["cleanup_warning"]
+
+
+def test_collision_and_locked_extra_link_report_both(tmp_path, monkeypatch):
+    target = tmp_path / "local.3mf"
+
+    def locked(path):
+        raise OSError("locked temporary link")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(target), "unlink", locked)
+        with (
+            pytest.raises(OSError, match="extra private link") as caught,
+            local_modifier.workspace(target, {}) as (_, candidate),
+        ):
+            candidate.write_bytes(b"verified")
+            target.write_bytes(b"someone else's project")
+    assert isinstance(caught.value.__cause__, FileExistsError)
+    (link,) = tmp_path.glob("*.tmp")
+    assert link.name in str(caught.value)
+    assert target.read_bytes() == b"someone else's project"
+
+
+def test_short_sixth_run_is_not_a_wall():
+    with pytest.raises(ValueError, match="circuit"):
+        rectangle([(2.2, 2.2), (2.2, 2.25)])
 
 
 def gcode(count=6, *, change=None):
@@ -280,4 +307,7 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
         measure(path, parts, BAND, 6)
     path.write_text(gcode().replace("G1 X25.8 E1", "G1 X25.8 Y21 E1", 1))
     with pytest.raises(ValueError, match="circuit|detour"):
+        measure(path, parts, BAND, 6)
+    path.write_text(gcode().replace("G1 X55.8 E1", "M221 S50\nG1 X55.8 E1", 1))
+    with pytest.raises(ValueError, match="flow override"):
         measure(path, parts, BAND, 6)

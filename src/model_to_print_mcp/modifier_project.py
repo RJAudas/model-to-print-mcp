@@ -108,7 +108,24 @@ def settings(archive, *, editable):
         or not {"wall_generator", "wall_loops"} <= set(groups[0].split(";"))
     ):
         raise ValueError("Use an editable single-filament 0.4 mm Arachne project with three walls.")
-    return data
+    (plate,) = ET.fromstring(archive.read(CONFIG)).findall("plate")
+    metadata = identity(plate)
+    if metadata.pop("gcode_file", "") != ("" if editable else "Metadata/plate_1.gcode"):
+        raise ValueError("Unexpected plate G-code link.")
+    if metadata.keys() - {
+        "plater_id",
+        "plater_name",
+        "locked",
+        "filament_map_mode",
+        "filament_maps",
+        "filament_volume_maps",
+        "thumbnail_file",
+        "thumbnail_no_light_file",
+        "top_file",
+        "pick_file",
+    }:
+        raise ValueError("Unsupported plate override.")
+    return data, metadata
 
 
 class Printable:
