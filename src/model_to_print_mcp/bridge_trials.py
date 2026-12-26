@@ -120,6 +120,10 @@ def acceptable(trial, previous, review):
             b["above_fraction"] < a["above_fraction"] - 1e-9 for a, b in zip(old, paths)
         ):
             raise ValueError("Less coverage above the bridge. Review the adjacent layer.")
+        if len(old) != len(paths) and (
+            min(p["above_fraction"] for p in paths) < max(p["above_fraction"] for p in old) - 1e-9
+        ):
+            raise ValueError("Cannot confirm coverage after bridge paths changed.")
         if passes:
             return True
         if len(old) != len(paths):

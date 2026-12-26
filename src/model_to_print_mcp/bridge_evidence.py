@@ -37,7 +37,7 @@ def deposits(lines):
     index = 0
     label = feature = run = width = tool = None
     paths = []
-    top = None
+    top = actual_z = None
     for raw in lines:
         line = raw.strip()
         if line == "; CHANGE_LAYER":
@@ -80,6 +80,8 @@ def deposits(lines):
                     continue
                 start = point
                 point = args.get("X", start[0]), args.get("Y", start[1])
+                if index and "Z" in args:
+                    actual_z = args["Z"] if absolute_xy and cmd != "G92" else math.nan
                 if not absolute_xy and {"X", "Y"} & args.keys():
                     point = (None, None)
                 if (
@@ -96,6 +98,7 @@ def deposits(lines):
                     or not relative_e
                     or None in start
                     or "Z" in args
+                    or (actual_z is not None and not math.isclose(actual_z, top, abs_tol=0.002))
                     or cmd == "G0"
                     or not all(map(math.isfinite, args.values()))
                 ):
@@ -127,7 +130,7 @@ def contacts(start, direction, bead, reach):
     radius = bead.width / 2 + reach
     for p in (bead.start, bead.end):
         q = (p - start) * direction.conjugate()
-        if abs(q.imag) < radius:
+        if abs(q.imag) < radius - 1e-10:
             half = math.sqrt(radius**2 - q.imag**2)
             yield q.real - half, q.real + half
 
@@ -140,7 +143,8 @@ def contacts(start, direction, bead, reach):
         (origin.imag, velocity.imag, -radius, radius),
     ):
         if abs(speed) < 1e-12:
-            if not left <= x <= right:
+            # Parallel tangency has no area of contact.
+            if not left + 1e-10 < x < right - 1e-10:
                 return
         else:
             a, b = (left - x) / speed, (right - x) / speed
@@ -158,14 +162,17 @@ def gaps(path, adjacent, target, *, overlap=False):
         size = abs(delta)
         # For reslice correspondence compare both bead footprints. For actual
         # support require material beneath the centerline itself.
-        reach = line.width / 2 if overlap else 0
         for label, feature, beads in adjacent:
+            uncertain = label != target or feature not in MODEL_PATHS
+            # Even a partial overlap with unattributed material can affect
+            # the bridge. Never count it as support or ignore it as air.
+            reach = line.width / 2 if overlap or uncertain else 0
             for bead in beads:
                 for lo, hi in contacts(line.start, delta / size, bead, reach):
                     lo, hi = max(0, lo), min(size, hi)
                     if lo >= hi:
                         continue
-                    if label != target or feature not in MODEL_PATHS:
+                    if uncertain:
                         raise ValueError("Nearby support, another part or ambiguous deposition.")
                     spans.append((length + lo, length + hi))
         length += size
@@ -206,8 +213,8 @@ def portion(path, low, high):
     return result
 
 
-def coverage(path, above, target):
-    length, missing = gaps(path, above, target)
+def coverage(path, adjacent, target, *, overlap=False):
+    length, missing = gaps(path, adjacent, target, overlap=overlap)
     return 1 - sum(b - a for a, b in missing) / length
 
 
@@ -237,13 +244,22 @@ def measure(path, below, above, target, limit, regions):
 def revisit(original, z, selected, above, target):
     # A point crossing can hide a vanished span. Require fresh material
     # throughout each failed region, allowing Studio to join or reverse runs.
-    height, regions = original
+    height, regions, sites = original
     fresh = [(target, "bridge", path) for path in selected]
     for region, fraction in regions:
         if height != z or gaps(region, fresh, target, overlap=True)[1]:
             raise ValueError("Bridge moved or changed. Reassess the original site.")
         if coverage(region, above, target) < fraction - 1e-9:
             raise ValueError("Less coverage over the original bridge region.")
+    prior = [(target, "bridge", path) for path, _ in sites]
+    for path in selected:
+        if coverage(path, prior, target, overlap=True) <= 0:
+            raise ValueError("New disconnected bridge site on the selected layer.")
+    for path, fraction in sites:
+        if coverage(path, fresh, target, overlap=True) <= 0:
+            raise ValueError("An original site disappeared from the selected layer.")
+        if coverage(path, above, target, overlap=True) < fraction - 1e-9:
+            raise ValueError("Less coverage over an original bridge path.")
 
 
 def inspect_paths(folder, plates, plate_id, target, tools, review, original):
@@ -251,6 +267,7 @@ def inspect_paths(folder, plates, plate_id, target, tools, review, original):
     others = {}
     measured = []
     regions = []
+    sites = []
     for plate in plates:
         number = str(plate["id"])
         with gcode_path(folder, plate).open(encoding="utf8") as stream:
@@ -277,6 +294,11 @@ def inspect_paths(folder, plates, plate_id, target, tools, review, original):
                             )
                     if original:
                         revisit(original, z, selected, following, target)
+                    else:
+                        sites = [
+                            (path, coverage(path, following, target, overlap=True))
+                            for path in selected
+                        ]
                     measured = [
                         measure(path, previous, following, target, review.max_span_mm, regions)
                         for path in selected
@@ -287,4 +309,4 @@ def inspect_paths(folder, plates, plate_id, target, tools, review, original):
         raise ValueError("No measurable bridge paths at the original site.")
     if any(p["above_fraction"] <= 0 for p in measured):
         raise ValueError("Missing adjacent material above or below the bridge layer.")
-    return {"z_mm": top, "paths": measured}, others, (top, regions)
+    return {"z_mm": top, "paths": measured}, others, (top, regions, sites)

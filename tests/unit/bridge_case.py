@@ -47,6 +47,8 @@ def rail_paths(span):
     # The lower pads extend another 0.20 mm at their round ends. Two G1
     # commands cross one gap. Neither command alone measures the bridge.
     layers = wall_case.gcode().split("; CHANGE_LAYER")
+    for index in range(1, len(layers)):
+        layers[index] = layers[index].replace("; OBJECT_ID:", f"G1 Z{index * 0.2}\n; OBJECT_ID:")
     layers[1] += f"""
 ; FEATURE: Sparse infill
 G1 X14.5 Y21.5

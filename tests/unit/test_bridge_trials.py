@@ -150,7 +150,7 @@ def change(folder, before, after, plate=1):
     path.write_text(text.replace(before, after, 1))
 
 
-@pytest.mark.parametrize(("y", "accepted"), [(21.5, False), (30, True)])
+@pytest.mark.parametrize(("y", "accepted"), [(21.5, False), (21.8, False), (30, True)])
 def test_nearby_support_interface_is_not_empty_space(sample, monkeypatch, y, accepted):
     def add_support(count, folder, result, files):
         change(
@@ -211,7 +211,8 @@ def test_short_perpendicular_crossing_does_not_replace_a_span(sample, monkeypatc
     assert "original site" in result["reason"]
 
 
-def test_two_runs_may_merge_across_the_same_region(sample, monkeypatch):
+@pytest.mark.parametrize("lose_coverage", [False, True])
+def test_two_runs_may_merge_across_the_same_region(sample, monkeypatch, lose_coverage):
     def join(count, folder, result, files):
         change(
             folder,
@@ -225,13 +226,20 @@ def test_two_runs_may_merge_across_the_same_region(sample, monkeypatch):
             "G1 X25 E.3",
             "G1 X25 E.3\nG1 X25 Y22" + (" E.1" if count == 4 else "") + "\nG1 X15 E.3",
         )
-        change(
-            folder,
-            "G1 X14.5 Y21.5\nG1 X25.5 E.3",
-            "G1 X14.5 Y21.5\nG1 X25.5 E.3\nG1 X25 Y21.5\nG1 Y22 E.1\nG1 X14.5 E.3",
-        )
+        if lose_coverage:
+            # The second run is fully supported below on both trials.
+            change(folder, "G1 X24 Y22" if count == 3 else "G1 X22 Y22", "G1 X23 Y22 E.3")
+        if not lose_coverage or count == 3:
+            change(
+                folder,
+                "G1 X14.5 Y21.5\nG1 X25.5 E.3",
+                "G1 X14.5 Y21.5\nG1 X25.5 E.3\nG1 X25 Y21.5\nG1 Y22 E.1\nG1 X14.5 E.3",
+            )
 
     result = run_case(sample, monkeypatch, [8, 4], join)
+    if lose_coverage:
+        assert "coverage" in result["reason"]
+        return
     assert result["selected_walls"] == 4
     assert [len(t["bridge"]["paths"]) for t in result["trials"]] == [2, 1]
 
@@ -273,6 +281,72 @@ def test_unsupported_motion_cannot_erase_support(sample, monkeypatch):
         )
 
     assert "Unsupported extrusion" in run_case(sample, monkeypatch, [8], unsupported)["reason"]
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_tangent_beads_do_not_recheck_the_span(sample, monkeypatch, overlap):
+    def shift(count, folder, result, files):
+        if count == 4:
+            file = folder / "plate_1.gcode"
+            file.write_text(file.read_text().replace("Y21.5", "Y21.8" if overlap else "Y21.9"))
+            y = 21.8 if overlap else 21.9
+            upper = f"G1 X14.5 Y{y}\nG1 X25.5 E.3"
+            change(folder, upper, upper + "\nG1 X14.5 Y21.5\nG1 X25.5 E.3")
+
+    result = run_case(sample, monkeypatch, [8, 4], shift)
+    if overlap:
+        assert result["selected_walls"] == 4
+    else:
+        assert "original site" in result["reason"]
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_unresolved_z_hop_does_not_supply_support(sample, monkeypatch, returns):
+    def hop(count, folder, result, files):
+        change(
+            folder,
+            "G1 X14.5 Y21.5",
+            "G1 Z1.6\n" + ("G1 Z0.2\n" if returns else "") + "G1 X14.5 Y21.5",
+        )
+        change(folder, "G1 X25.5 E.3", "G1 X25.5 E.3\nG1 Z0.2")
+
+    result = run_case(sample, monkeypatch, [4], hop)
+    if returns:
+        assert result["selected_walls"] == 3
+    else:
+        assert "extrusion" in result["reason"]
+
+
+def test_disconnected_new_bridge_on_selected_layer(sample, monkeypatch):
+    def extra(count, folder, result, files):
+        if count == 4:
+            change(folder, "G1 X25 E.3", "G1 X25 E.3\nG1 X11 Y25\nG1 X12 E.2")
+            for snippet in ("G1 X14.5 Y21.5\nG1 X25.5 E.3", "G1 X25.5 E.3"):
+                change(folder, snippet, snippet + "\nG1 X11 Y25\nG1 X12 E.2")
+
+    assert "disconnected" in run_case(sample, monkeypatch, [8, 4], extra)["reason"]
+
+
+@pytest.mark.parametrize("drift", [True, False])
+def test_nested_process_settings_survive_reopen(sample, monkeypatch, drift):
+    source, _ = sample
+    with ZipFile(source) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    files[MODEL] = files[MODEL].replace(
+        b"</object>",
+        b'<part subtype="normal_part"><metadata key="top_shell_layers" value="4"/></part></object>',
+    )
+    save(source, files)
+
+    def reopen(count, folder, result, sliced):
+        if drift:
+            sliced[MODEL] = sliced[MODEL].replace(b'value="4"', b'value="1"')
+
+    result = run_case(sample, monkeypatch, [4], reopen)
+    if drift:
+        assert "overrides" in result["reason"]
+    else:
+        assert result["selected_walls"] == 3
 
 
 @pytest.mark.parametrize(

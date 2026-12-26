@@ -40,18 +40,18 @@ def read_project(archive, *, editable):
                 m.get("key") in {"wall_loops", "extruder"} for m in part.iter("metadata")
             ):
                 raise ValueError("Review modifiers or local part overrides first.")
-        objects[key] = identity(obj)
+        objects[key] = identity(obj), [identity(part) for part in obj.findall("part")]
 
     parts = {}
     for plate in root.findall("plate"):
         number = identity(plate)["plater_id"]
         for instance in plate.findall("model_instance"):
             link = identity(instance)
-            obj = objects.pop(link["object_id"])
+            obj, volumes = objects.pop(link["object_id"])
             name = obj["name"]
             if not name or name in parts:
                 raise ValueError("Use unique names across plates to preserve the bend mapping.")
-            parts[name] = (number, link["identify_id"], obj)
+            parts[name] = (number, link["identify_id"], obj, volumes)
     if objects or len(parts) != len(instances):
         raise ValueError("Check object and plate assignments.")
     return settings, parts
@@ -62,7 +62,7 @@ def baseline(project, review):
         settings, parts = read_project(archive, editable=True)
     if review.part not in parts:
         raise ValueError("No matching part in project.")
-    plate, label, obj = parts[review.part]
+    plate, label, obj, _ = parts[review.part]
     if obj.get("wall_loops", settings["wall_loops"]) != "3":
         raise ValueError("Start with three effective walls on the selected part.")
     filaments = settings["filament_settings_id"]
@@ -107,6 +107,10 @@ def confirm_settings(candidate, sliced, result):
     with ZipFile(candidate) as project, ZipFile(sliced) as archive:
         settings, objects = read_project(project, editable=True)
         actual, reopened = read_project(archive, editable=False)
+        ranges = "Metadata/layer_config_ranges.xml"
+        if ranges in project.namelist() or ranges in archive.namelist():
+            if project.read(ranges) != archive.read(ranges):
+                raise ValueError("Studio changed layer overrides.")
     if (
         settings != actual
         or objects != reopened
