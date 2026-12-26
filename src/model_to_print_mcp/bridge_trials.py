@@ -14,7 +14,7 @@ from zlib import error as CompressionError
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
-from .bridge_evidence import inspect_paths
+from .bridge_evidence import check_progress, inspect_paths
 from .bridge_project import baseline, change_count, confirm_settings
 from .handoff import digest
 from .settings import setting
@@ -190,6 +190,10 @@ def assess(source, destination, review):
                         raise ValueError("A different bridge site or its adjacent layers changed.")
                     if acceptable(trial, trials[-2] if count > 3 else None, review):
                         break
+                    _, regions, _ = sites
+                    if count > 3:
+                        check_progress(previous_regions, regions, label)
+                    previous_regions = regions
                     trial["decision"] = "Unsupported span or end support still outside limits."
                 else:
                     raise ValueError("Six whole-part loops did not resolve the concern.")

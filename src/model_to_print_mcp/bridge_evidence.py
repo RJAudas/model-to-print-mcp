@@ -264,6 +264,14 @@ def revisit(original, z, selected, above, target):
             raise ValueError("Less coverage over an original bridge path.")
 
 
+def check_progress(previous, current, target):
+    """A shorter gap somewhere else is a new defect, even on the same run."""
+    prior = [(target, "bridge", path) for path, _ in previous]
+    for path, _ in current:
+        if coverage(path, prior, target, overlap=True) <= 0:
+            raise ValueError("A new unsupported region appeared on the bridge.")
+
+
 def inspect_paths(folder, plates, plate_id, target, tools, review, original):
     """Compare the chosen region and keep other bridge sites and their neighbors fixed."""
     others = {}

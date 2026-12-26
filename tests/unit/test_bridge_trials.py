@@ -122,6 +122,23 @@ def test_document_each_smaller_count_before_six(sample, monkeypatch):
     assert "six whole-part" in result["trials"][-1]["decision"]
 
 
+@pytest.mark.parametrize("moved", [True, False])
+def test_smaller_gap_must_still_be_the_same_defect(sample, monkeypatch, moved):
+    def pads(count, folder, result, files):
+        # The 4 mm gap initially runs from X16 to X20. At four loops it
+        # shrinks to X16–19 or is replaced by a separate gap at X21–24.
+        start = 21 if moved and count > 3 else 16
+        length = 7 - count
+        change(folder, "G1 X17.8 E.3", f"G1 X{start - 0.2} E.3")
+        change(folder, "G1 X22.2\n", f"G1 X{start + length + 0.2}\n")
+
+    result = run_case(sample, monkeypatch, [4] * (2 if moved else 3), pads, max_span_mm=2.5)
+    if moved:
+        assert "new unsupported region" in result["reason"]
+    else:
+        assert result["selected_walls"] == 5
+
+
 @pytest.mark.parametrize(
     ("spans", "options", "reason"),
     [
