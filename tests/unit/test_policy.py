@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -7,12 +8,14 @@ import subprocess
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from wall_case import companion, gcode, project
 
 from model_to_print_mcp.lab import program, unpack, validate_schema
+from model_to_print_mcp.process import SETTINGS
 from model_to_print_mcp.server import mcp
 from model_to_print_mcp.validation.placement import UnverifiedPlacement
 from model_to_print_mcp.validation.session import Session
@@ -216,6 +219,7 @@ def test_approval_tracks_latest_sweep_including_nonexported_stop(service, tmp_pa
     result = run(service.export(key, "fresh", approved_revision=latest["review"]["revision"]))
     assert result["review"] == latest["review"]
     assert result["studio_project"]["status"] == "unconfigured"
+    assert {p.name for p in (tmp_path / "out/fresh").iterdir()} == {"part-1.stl", "part-2.stl"}
 
 
 def test_same_names_in_another_project_cannot_inherit_review(service, monkeypatch):
@@ -608,17 +612,19 @@ def test_plate_preflight_and_retry_release(service, tmp_path, monkeypatch, two_p
 
 
 @pytest.mark.parametrize("changed", ["1", "3"])
-def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, changed):
+def test_edit_during_slice_holds_batch(service, tmp_path, monkeypatch, two_plate_studio, changed):
     key = job(service)
     service.lab.fail_motion = False
     assert sample(service, key)["passed"]
 
-    def sliced(*args, before_slice):
-        before_slice()
-        service.lab.parts[changed]["fingerprint"] = "edited"
-        return {"status": "sliced"}
+    def simulate(studio, work, output, args, deadline):
+        project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        else:
+            service.lab.parts[changed]["fingerprint"] = "edited"
 
-    monkeypatch.setattr("model_to_print_mcp.studio.make_project", sliced)
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
     with pytest.raises(ValueError, match="changed while slicing"):
         run(service.export(key, "stale"))
     assert not list((tmp_path / "out").iterdir())
@@ -924,6 +930,202 @@ def test_invalid_process_never_launches(service, tmp_path, monkeypatch, two_plat
     with pytest.raises(ValueError, match="process") as err:
         run(service.export(job(service), "pair"))
     assert "sentinel" not in str(err.value)
+
+
+def test_reviewed_handoff_tracks_final_attempt(service, tmp_path, monkeypatch, two_plate_studio):
+    monkeypatch.setenv("MODEL_TO_PRINT_TRACE", "1")
+    process = tmp_path / "process.json"
+    process.write_text(json.dumps(json.loads(process.read_bytes()) | {"wall_loops": "4"}))
+
+    def simulate(studio, work, output, args, deadline):
+        p = project(output, 2, studio=True)
+        if output.name == "reopen":
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+
+        def settings(files):
+            if output.name == "draft":
+                config = json.loads(files[SETTINGS])
+                files[SETTINGS] = json.dumps(config | {"wall_loops": "4"}).encode()
+            else:
+                with ZipFile(args[-1]) as source:
+                    files[SETTINGS] = source.read(SETTINGS)
+
+        companion(p, studio=True, alter=settings)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    service.lab.fail_motion = False
+    service.lab.parts["1"]["name"] = "Rail [A](bad) | <img>"
+    checked = run(service.check("test", ["2", "1"], review_required=True))
+    key = checked["job_id"]
+    review = sample(service, key)["review"]
+    revision = review["revision"]
+    result = run(service.export(key, "pair", approved_revision=revision))
+    info = result["studio_project"]
+    root = tmp_path / "out/pair"
+    index = json.loads((root / "scene-index.json").read_bytes())
+    readme = (root / "README.md").read_text(encoding="utf8")
+    walls = json.loads((root / "wall-evidence.json").read_bytes())
+    assert index["revision"] == index["approved_revision"] == walls["revision"] == revision
+    assert index["review_state"] == "approved" and index["review_required"]
+    assert index["target_id"] == review["target_id"] and index["scene"] == review["scene"]
+    assert index["job_id"] == walls["job_id"] == key
+    assert revision in readme and "approved" in readme and "Example" in readme
+    assert checked["review"]["revision"] not in readme
+    assert "<img>" not in readme and "](bad)" not in readme
+    assert index["seam_adjusted"] and info["seam_adjusted"]
+    assert index["settings"]["wall_loops"] == "4" and index["settings"]["seam_position"] == "back"
+    assert "wall_loops" in readme and "back" in readme and "Test process" in readme
+    assert {p["id"]: p["plate"] for p in index["parts"]} == {"1": 1, "2": 2}
+    for part in index["parts"]:
+        assert part["name"] == service.lab.parts[part["id"]]["name"]
+        assert part["file"] == f"part-{part['id']}.stl"
+        assert f"({part['file']})" in readme and f"Plate {part['plate']}" in readme
+    assert walls["wall_bends"] == info["wall_bends"]
+    assert info["path"] == "pair/pair.3mf" and info["slice_path"] == "pair/pair.gcode.3mf"
+    assert info["readme_path"] == "pair/README.md"
+    assert info["scene_index_path"] == "pair/scene-index.json"
+    assert info["wall_evidence_path"] == "pair/wall-evidence.json"
+    for field in ("editable_project", "sliced_copy", "wall_evidence"):
+        name = index[field]
+        assert f"({name})" in readme
+        assert index["sha256"][name] == hashlib.sha256((root / name).read_bytes()).hexdigest()
+        if field != "wall_evidence":
+            assert walls["sha256"][name] == index["sha256"][name]
+    with ZipFile(root / index["editable_project"]) as editable:
+        assert not any(n.endswith(".gcode") for n in editable.namelist())
+        actual = json.loads(editable.read(SETTINGS))
+        assert all(actual[k] == v for k, v in index["settings"].items())
+    sliced = root / index["sliced_copy"]
+    with ZipFile(sliced) as archive:
+        assert archive.read("Metadata/plate_2.gcode")
+    traces = service.state / "attempts"
+    assert sliced.read_bytes() == next(traces.glob("*-rear/slice.3mf")).read_bytes()
+    assert sliced.read_bytes() != next(traces.glob("*-reopen/slice.3mf")).read_bytes()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "slice",
+        "verification",
+        "write",
+        "missing",
+        "swap",
+        "record",
+        "rename",
+        "project_edit",
+        "slice_edit",
+        "live_edit",
+        "stl_edit",
+        "last_check",
+        "no_archive",
+    ],
+)
+def test_failed_handoff_preserves_prior_batch(
+    service, tmp_path, monkeypatch, two_plate_studio, fault
+):
+    from model_to_print_mcp import studio
+
+    def simulate(studio, work, output, args, deadline):
+        p = project(output, 2, studio=True)
+        if output.name == "draft":
+            (output / "slice.3mf").rename(output / "draft.3mf")
+        elif fail and fault == "slice":
+            (output / "result.json").write_text('{"return_code": -18}')
+            (output / "slice.3mf").unlink()
+        elif fail and fault == "no_archive":
+            (output / "slice.3mf").unlink()
+        elif fail and fault == "verification":
+            (output / "plate_1.gcode").write_text(gcode("G1 E-1"))
+            companion(p, studio=True)
+
+    monkeypatch.setattr("model_to_print_mcp.studio.run", simulate)
+    out = tmp_path / "out"
+
+    def snapshot():
+        return {p.relative_to(out): p.read_bytes() if p.is_file() else None for p in out.rglob("*")}
+
+    fail = False
+    run(service.export(job(service), "good"))
+    prior = snapshot()
+    direct = json.loads((out / "good/scene-index.json").read_bytes())
+    assert direct["approved_revision"] is None and direct["review_state"] == "direct"
+    key = job(service)
+    fail = True
+    write, rename = Path.write_bytes, Path.rename
+    prepare, verify = studio.prepare_copy, studio.verify_walls
+    recheck = service.recheck
+
+    async def check_then_change(job_id, checks, when):
+        await recheck(job_id, checks, when)
+        if when == "while slicing" and fault == "last_check":
+            next(out.glob(".staging-*/batch/next.gcode.3mf")).write_bytes(b"changed")
+
+    def prepare_then_change(*args):
+        result = prepare(*args)
+        if fault == "project_edit":
+            path = result[0]
+            with ZipFile(path) as z:
+                files = {name: z.read(name) for name in z.namelist()}
+            files[SETTINGS] = json.dumps(json.loads(files[SETTINGS]) | {"wall_loops": "8"})
+            with ZipFile(path, "w") as z:
+                for name, content in files.items():
+                    z.writestr(name, content)
+        return result
+
+    def verify_then_change(*args, **kwargs):
+        reports = verify(*args, **kwargs)
+        if fault == "slice_edit":
+            kwargs["archive_path"].write_bytes(b"changed")
+        return reports
+
+    def interrupt(path, data):
+        if path.name == "README.md":
+            assert (path.parent / "scene-index.json").exists()
+            if fault == "write":
+                raise OSError("private-sentinel")
+            if fault == "missing":
+                (path.parent / "next.3mf").unlink()
+            if fault == "swap":
+                shutil.copyfile(path.parent / "next.3mf", path.parent / "next.gcode.3mf")
+            if fault == "record":
+                write(path.parent / "scene-index.json", b"{}")
+            if fault == "live_edit":
+                service.lab.parts["1"]["fingerprint"] = "moved"
+            if fault == "stl_edit":
+                write(path.parent / "part-1.stl", b"changed")
+        return write(path, data)
+
+    def release(path, target):
+        if path.name == "batch" and fault == "rename":
+            raise OSError("private-sentinel")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", interrupt)
+        patch.setattr(Path, "rename", release)
+        patch.setattr(studio, "prepare_copy", prepare_then_change)
+        patch.setattr(studio, "verify_walls", verify_then_change)
+        patch.setattr(service, "recheck", check_then_change)
+        error = {
+            "verification": InterruptedWall,
+            "slice": studio.SliceError,
+            "no_archive": UnverifiedPlacement,
+        }.get(fault, ValueError)
+        with pytest.raises(error, match="-18" if fault == "slice" else None) as exc:
+            run(service.export(key, "next"))
+        assert "private-sentinel" not in str(exc.value)
+    assert snapshot() == prior
+    fail = False
+    if fault == "live_edit":
+        assert key not in service.jobs
+        key = job(service)
+    result = run(service.export(key, "next"))
+    latest = json.loads((out / "next/scene-index.json").read_bytes())
+    assert latest["revision"] == result["review"]["revision"] != direct["revision"]
+    assert prior.items() <= snapshot().items()
 
 
 def test_fresh_slice_after_rejection(service, tmp_path, monkeypatch, two_plate_studio):
