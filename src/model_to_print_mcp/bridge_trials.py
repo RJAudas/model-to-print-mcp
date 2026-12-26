@@ -166,6 +166,7 @@ def assess(source, destination, review):
             with slot():
                 deadline = time.monotonic() + 100
                 original = None
+                previous_regions = None
                 for count in range(3, 7):
                     candidate = project
                     if count > 3:
@@ -191,7 +192,7 @@ def assess(source, destination, review):
                     if acceptable(trial, trials[-2] if count > 3 else None, review):
                         break
                     _, regions, _ = sites
-                    if count > 3:
+                    if previous_regions is not None:
                         check_progress(previous_regions, regions, label)
                     previous_regions = regions
                     trial["decision"] = "Unsupported span or end support still outside limits."
