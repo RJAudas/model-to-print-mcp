@@ -8,7 +8,7 @@ The server advertises eight live Blender tools and two file tools. It starts Lab
 
 ## Verify an existing slice
 
-`verify_slice(project, slice_folder, wall_bends=None)` reads a trusted editable 3MF and the original [Studio slice folder](print-orientation.md#check-a-local-studio-slice). Set `MODEL_TO_PRINT_INPUT` to an existing absolute, private local directory. Give relative names under it, using `/` between folders or `.` for the root. Keep the inputs unchanged during the check. Links, junctions, parent traversal and device names are refused.
+`verify_slice(project, slice_folder, wall_bends=None, motion_settings=None)` reads a trusted editable 3MF and the original [Studio slice folder](print-orientation.md#check-a-local-studio-slice). Set `MODEL_TO_PRINT_INPUT` to an existing absolute, private local directory. Give relative names under it, using `/` between folders or `.` for the root. Keep the inputs unchanged during the check. Links, junctions, parent traversal and device names are refused.
 
 For example, with `angle.3mf` beside a folder named `run`, send the following arguments. The optional mark identifies an additional critical turn by **Studio object name**. Coordinates are millimeters in print XY from the part's lower bounds. A mark applies on every plate containing that name. Omit `z_range_mm` to check the whole height.
 
@@ -27,7 +27,28 @@ For example, with `angle.3mf` beside a folder named `run`, send the following ar
 
 The folder must contain `result.json`, each `plate_N.gcode` and a unique matching sliced 3MF from the same successful run. The two handoff archives alone lack the report and external G-code. MCP requires the archive even for a single plate. The [offline command](print-orientation.md#check-a-local-studio-slice) retains its limited single-plate exception. Preserve timestamps. Evidence older than the project fails, but timestamps cannot distinguish an earlier complete run of an unchanged project.
 
-Read each `wall_bends` entry by plate and part. Counts cover detected and requested turns by layer. Locations can be truncated. Only tested bends have evidence. A part with `no_bends_detected` has no confirmed wall minimum. Missing evidence, mismatches and interrupted walls fail the whole call. The check never slices, changes files, issues a job or satisfies live motion or review requirements. Verify process settings and physical strength separately.
+Read each `wall_bends` entry by plate and part. Counts cover detected and requested turns by layer. Locations can be truncated. Only tested bends have evidence. A part with `no_bends_detected` has no confirmed wall minimum. Missing slice evidence, mismatched files and failed wall checks fail the whole call. The check never slices, changes files, issues a job or satisfies live motion or review requirements.
+
+### Compare wall speeds and acceleration
+
+To check whether Studio applied a setting, supply the requested number for each plate and Studio object name. Use `outer_wall_speed` or `inner_wall_speed` in mm/s, and `outer_wall_acceleration` or `inner_wall_acceleration` in mm/s². Supply 1–128 unique combinations of plate, part and setting. Omit `motion_settings` for wall checks alone.
+
+```json
+{
+  "project": "book.3mf",
+  "slice_folder": "run",
+  "motion_settings": [
+    {"plate": 2, "part": "Cover", "setting": "outer_wall_speed", "requested": 60},
+    {"plate": 2, "part": "Cover", "setting": "outer_wall_acceleration", "requested": 4000}
+  ]
+}
+```
+
+Each returned row compares the request twice. `saved_status` checks the editable object's override, falling back to the project value only when the override is absent. `command_status` checks the feed rate (`F` divided by 60) or print acceleration (`M204 S` or `P`) active on labeled wall extrusions after the first layer. The first layer has separate settings. Check `commanded_min`, `commanded_max` and `first_difference` for the range and the first differing extrusion's layer and G-code line.
+
+For example, a cover can have `match` for both saved settings and its sliced speed, but `different` for acceleration. If every observed acceleration is the global 7,000 instead of the saved 4,000, `matches_global_instead_of_override` is true. This indicates a possible global override. Other limits such as cooling can also change commands.
+
+Differences are reported in the result. A missing or ambiguous saved value, or incomplete commands without a known difference, give `unknown`. Duplicate project or model settings files in the editable 3MF block the comparison. Check `unknown_moves` even when a difference was found. The comparison covers object and project settings and commanded values only. Verify local modifiers, other process settings, actual printer motion and physical strength separately.
 
 ## Live Blender prerequisites
 
