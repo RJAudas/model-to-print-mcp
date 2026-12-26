@@ -1,22 +1,26 @@
 """Small Studio fixtures with independent project and plate coordinate systems."""
 
 import json
+import math
 from zipfile import ZipFile
 
 PROFILE = [(0, 0), (16, 0), (16, 3), (3, 3), (3, 12), (0, 12)]
 
 
-def project(folder, plates=1, *, origins=None, count=4, studio=False):
+def project(folder, plates=1, *, origins=None, count=4, studio=False, sections=None):
     origins = origins or [(0, 0), (218.75, -76.125)][:plates]
     path = folder / "part.3mf"
     height = count * 0.2
+    sections = sections or [(0, PROFILE), (height, PROFILE)]
     vertices = "".join(
-        f'<vertex x="{x}" y="{y}" z="{z}"/>' for z in (0, height) for x, y in PROFILE
+        f'<vertex x="{x}" y="{y}" z="{z}"/>' for z, profile in sections for x, y in profile
     )
     sides = []
-    for i in range(6):
-        j = (i + 1) % 6
-        sides.extend([(i, j, j + 6), (i, j + 6, i + 6)])
+    n = len(sections[0][1])
+    for level in range(len(sections) - 1):
+        for k in range(n):
+            i, j = level * n + k, level * n + (k + 1) % n
+            sides.extend([(i, j, j + n), (i, j + n, i + n)])
     triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in sides)
     items = objects = ""
     config = "<config>"
@@ -36,7 +40,7 @@ def project(folder, plates=1, *, origins=None, count=4, studio=False):
             {
                 "id": i,
                 "warning_message": "",
-                "objects": [{"name": name, "id": 93, "bbox": box, "triangle_count": 12}],
+                "objects": [{"name": name, "id": 93, "bbox": box, "triangle_count": len(sides)}],
             }
         )
     with ZipFile(path, "x") as z:
@@ -65,6 +69,24 @@ def project(folder, plates=1, *, origins=None, count=4, studio=False):
     report = {"return_code": 0, "layer_height": 0.2, "sliced_plates": sliced}
     (folder / "result.json").write_text(json.dumps(report))
     companion(path, studio=studio)
+    return path
+
+
+def tapered_entry(folder, shoulder, *, cut=False):
+    """The taper comes closest to the 1 mm fillet at layer 4 (Z midpoint 0.7)."""
+    arc = [(4 - math.sin(i * math.pi / 16), 4 - math.cos(i * math.pi / 16)) for i in range(9)]
+    sections = [
+        (z, [(0, 0), (16, 0), (16, 2), (x, 3), *arc, (3, 12), (0, 12)])
+        for z, x in [(0, 10), (0.7, shoulder), (1.4, 10)]
+    ]
+    path = project(folder, count=7, sections=sections)
+    # Concentric quarter-circle extrusions. A small change to the adjacent
+    # surface can leave all three wall crossings intact at a stale mark.
+    text = gcode("G1 E-1" if cut else "", 1, count=7).replace("G1 Y22.8 E", "G1 Y21.8 E")
+    for x, y, radius in [(12.8, 22.8, 1.2), (12.4, 22.4, 1.6)]:
+        text = text.replace(f"G1 X{x} Y{y} E.2", f"G1 X14 Y{y} E.2\nG2 X{x} Y24 I0 J{radius} E.2")
+    (folder / "plate_1.gcode").write_text(text)
+    companion(path)
     return path
 
 
