@@ -32,7 +32,6 @@ def test_approval_cannot_cross_between_two_checked_designs(tmp_path, monkeypatch
         monkeypatch.setenv("MODEL_TO_PRINT_" + key, str(tmp_path / key))
     lab = StandIn()
     lab.fail_motion = False
-    lab.parts["4"] = dict(lab.parts["2"], id="4", name="Item 4", fingerprint="v4")
     session = Session(lab)
     run(session.inspect())
 
@@ -46,6 +45,8 @@ def test_approval_cannot_cross_between_two_checked_designs(tmp_path, monkeypatch
         return job, sweep["review"]["revision"]
 
     original, first = reviewed_pair("1", "2")
+    # Model a part added after the initial three-object inspection.
+    lab.parts["4"] = dict(lab.parts["2"], id="4", name="Item 4", fingerprint="v4")
     revised, latest = reviewed_pair("3", "4")
     for job, approval in ((revised, None), (revised, first), (original, latest)):
         with pytest.raises(ValueError, match="Missing or stale approval"):
