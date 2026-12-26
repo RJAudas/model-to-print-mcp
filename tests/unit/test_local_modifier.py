@@ -1,6 +1,8 @@
 """A changed setting alone is insufficient evidence for a local wall change."""
 
 import json
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import pytest
@@ -64,9 +66,8 @@ def sample(tmp_path):
                 f'<metadata key="instance_id" value="0"/>'
                 f'<metadata key="identify_id" value="{i}"/></model_instance>'
             )
-            report.append(
-                dict(name=name, bbox=dict(x=x, y=20, z=0, width=16, depth=12, height=1.2))
-            )
+            box = {"x": x, "y": 20, "z": 0, "width": 16, "depth": 12, "height": 1.2}
+            report.append({"name": name, "bbox": box})
         z.writestr(
             MODEL,
             f'<model xmlns="{CORE}" xmlns:p="{PRODUCTION}"><resources>{"".join(objects)}'
@@ -90,7 +91,7 @@ def sample(tmp_path):
                 }
             ),
         )
-    return path, dict(id=1, objects=report)
+    return path, {"id": 1, "objects": report}
 
 
 def test_one_editable_component_with_no_new_solid(sample, tmp_path):
@@ -114,11 +115,14 @@ def test_one_editable_component_with_no_new_solid(sample, tmp_path):
     "member,old,new",
     [
         (MODEL, b"8.0 6.0 0.6", b"8.0 6.0 0.7"),
+        (MODEL, b"</build>", b'<item objectid="5"/></build>'),
         (CONFIG, b"modifier_part", b"normal_part"),
         (CONFIG, b'wall_loops" value="6"', b'wall_loops" value="3"'),
         (CONFIG, b'part id="5"', b'part id="7"'),
+        (CONFIG, b'matrix" value="1 ', b'matrix" value="2 '),
         (CONFIG, b'name" value="post"', b'name" value="neighbor"'),
         ("3D/1.model", b'x="9.0"', b'x="10.0"'),
+        ("3D/1.model", b'v1="0" v2="2"', b'v1="2" v2="2"'),
         (SETTINGS, b'"wall_loops": "3"', b'"wall_loops": "6"'),
     ],
 )
@@ -133,6 +137,16 @@ def test_refuse_changed_box_role_or_global(sample, tmp_path, member, old, new):
     with ZipFile(bad) as project, pytest.raises(ValueError):
         settings(project, editable=True)
         Printable(project, BAND, 6).inspect(plate, BAND)
+
+
+def test_missing_or_wrong_target_modifier(sample, tmp_path):
+    source, plate = sample
+    with ZipFile(source) as project, pytest.raises(ValueError):
+        Printable(project, BAND, 6)
+    wrong = tmp_path / "wrong.3mf"
+    add_modifier(source, wrong, plate, Band("neighbor", 0.4, 0.8))
+    with ZipFile(wrong) as project, pytest.raises(ValueError):
+        Printable(project, BAND, 6)
 
 
 def test_no_release_on_failure_or_overwrite(sample, tmp_path, monkeypatch):
@@ -152,6 +166,46 @@ def test_no_release_on_failure_or_overwrite(sample, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="new destination"):
         local_modifier.reinforce(source, source, BAND)
     assert source.read_bytes() == before
+
+
+def test_studio_cleanup_failure_blocks_publication(tmp_path, monkeypatch):
+    @contextmanager
+    def locked(**kwargs):
+        with TemporaryDirectory(**kwargs) as path:
+            yield path
+            raise OSError("locked Studio file")
+
+    monkeypatch.setattr(local_modifier, "TemporaryDirectory", locked)
+    with pytest.raises(OSError, match="locked Studio"):
+        with local_modifier.workspace(tmp_path / "local.3mf", {}) as (_, candidate):
+            candidate.write_bytes(b"verified")
+    assert not list(tmp_path.iterdir())
+
+
+def test_concurrent_destination_kept(tmp_path):
+    target = tmp_path / "local.3mf"
+    with pytest.raises(FileExistsError):
+        with local_modifier.workspace(target, {}) as (_, candidate):
+            candidate.write_bytes(b"verified")
+            target.write_bytes(b"someone else's project")
+    assert target.read_bytes() == b"someone else's project"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_locked_extra_link_warns_after_publication(tmp_path, monkeypatch):
+    target = tmp_path / "local.3mf"
+    result = {}
+
+    def locked(path):
+        raise OSError("locked temporary link")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(target), "unlink", locked)
+        with local_modifier.workspace(target, result) as (_, candidate):
+            candidate.write_bytes(b"verified")
+    assert target.read_bytes() == b"verified"
+    (link,) = tmp_path.glob("*.tmp")
+    assert link.name in result["cleanup_warning"]
 
 
 def gcode(count=6, *, change=None):
@@ -178,6 +232,8 @@ def gcode(count=6, *, change=None):
                 if i == 4 and label == 1 and j == 5 and change == "gap":
                     lines.append("; FEATURE: Gap infill")
                 lines.extend([f"G1 X{x + d} E1", f"G1 Y{20 + d} E1"])
+                if i == 3 and label == 1 and j == 5 and change == "wipe":
+                    lines.extend(["; WIPE_START", *lines[-4:], "; WIPE_END"])
             lines.extend(["; FEATURE: Internal solid infill", f"G1 X{x + 4} Y25"])
             drift = (i == 2 and label == 1 and change == "outside") or (
                 i == 3 and label == 3 and change == "neighbor"
@@ -209,6 +265,7 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
         ("outside", "outside"),
         ("neighbor", "outside"),
         ("overhang", "outside the printable"),
+        ("wipe", "positive extrusion during a wipe"),
     ]:
         path.write_text(gcode(change=change))
         with pytest.raises(ValueError, match=reason):
@@ -218,3 +275,9 @@ def test_complete_circuits_across_both_transitions(sample, tmp_path):
         measure(path, parts, Band("post", 0.41, 0.8), 6)
     with pytest.raises(ValueError, match="Expected 4"):
         measure(path, parts, BAND, 4)
+    path.write_text(gcode().rsplit("; CHANGE_LAYER", 1)[0])
+    with pytest.raises(ValueError, match="incomplete Studio layers"):
+        measure(path, parts, BAND, 6)
+    path.write_text(gcode().replace("G1 X25.8 E1", "G1 X25.8 Y21 E1", 1))
+    with pytest.raises(ValueError, match="circuit|detour"):
+        measure(path, parts, BAND, 6)

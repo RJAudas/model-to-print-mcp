@@ -64,6 +64,7 @@ def deposits(stream, parts):
     label = feature = None
     point = (None, None)
     z = top = None
+    wiping = False
     for raw in stream:
         line = raw.strip()
         if line == "; CHANGE_LAYER":
@@ -74,13 +75,15 @@ def deposits(stream, parts):
             continue
         elif line.startswith("; Z_HEIGHT:"):
             top = float(line.split(":")[-1])
-        elif line.startswith("; start printing object,"):
+        elif line.startswith(("; OBJECT_ID:", "; start printing object,")):
             label = line.rsplit(":", 1)[-1].strip()
             feature = None
         elif line.startswith("; stop printing object"):
             label = feature = None
         elif line.startswith("; FEATURE:"):
             feature = line[11:]
+        elif line.startswith(("; WIPE_START", "; WIPE_END")):
+            wiping = line.startswith("; WIPE_START")
         elif line.startswith(("G", "M82")):
             code = line.partition(";")[0]
             cmd = code.split()[0]
@@ -92,6 +95,8 @@ def deposits(stream, parts):
             z = args.get("Z", z)
             if args.get("E", 0) <= 0 or not {"X", "Y", "I", "J"} & args.keys():
                 continue
+            if wiping:
+                raise ValueError("Unexpected positive extrusion during a wipe.")
             if (
                 cmd != "G1"
                 or "Z" in args

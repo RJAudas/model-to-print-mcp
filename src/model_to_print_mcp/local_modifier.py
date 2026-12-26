@@ -6,8 +6,10 @@ import math
 import os
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
@@ -75,6 +77,28 @@ def check_slice(project, folder, since, band, count, original):
         return plate, parts, measure(gcode, parts, band, count or 3)
 
 
+@contextmanager
+def workspace(destination, result):
+    """Remove Studio's files before atomically claiming the requested name."""
+    parent = destination.resolve().parent
+    staged = parent / f".{uuid4().hex}.tmp"
+    linked = False
+    try:
+        with TemporaryDirectory(dir=parent) as tmp:
+            candidate = Path(tmp) / "collar.3mf"
+            yield Path(tmp), candidate
+            os.link(candidate, staged)
+            linked = True
+        os.link(staged, destination)
+    finally:
+        if linked:
+            try:
+                staged.unlink()
+            except OSError:
+                # The publication outcome is final even if the extra link is locked.
+                result["cleanup_warning"] = f"Remove the extra private link {staged.name}."
+
+
 def reinforce(source, destination, band):
     """Create a new editable file only after control, reopen and edit checks succeed."""
     studio = Path(setting("STUDIO") or "")
@@ -87,14 +111,13 @@ def reinforce(source, destination, band):
         raise ValueError("Use local .3mf files.")
     if destination.exists() or destination.is_symlink():
         raise ValueError("Choose a new destination.")
-    with TemporaryDirectory(dir=destination.resolve().parent) as tmp:
-        work = Path(tmp)
+    result = {}
+    with workspace(destination, result) as (work, candidate):
         baseline = work / "control.3mf"
         shutil.copyfile(source, baseline)
         with ZipFile(baseline) as archive:
             original = settings(archive, editable=True)
             Printable(archive, band, 0)
-        candidate = work / "collar.3mf"
         edited = work / "edited.3mf"
 
         def inspect(path, count):
@@ -134,17 +157,18 @@ def reinforce(source, destination, band):
             check_solids(solids, parts)
             compare(control, proof, label)
 
-        # Same filesystem. The link fails atomically if another writer won the name.
-        os.link(candidate, destination)
-        return {
-            "part": band.name,
-            "band_mm": [band.low, band.high],
-            "layers": len(trial.heights),
-            "reinforced_layers": [trial.inside[0], trial.inside[-1]],
-            "walls": counts(trial, label),
-            "edited_copy_walls": counts(proof, label),
-            "unchanged_neighbors": [p.name for k, p in solids.items() if k != label],
-        }
+        result.update(
+            {
+                "part": band.name,
+                "band_mm": [band.low, band.high],
+                "layers": len(trial.heights),
+                "reinforced_layers": [trial.inside[0], trial.inside[-1]],
+                "walls": counts(trial, label),
+                "edited_copy_walls": counts(proof, label),
+                "unchanged_neighbors": [p.name for k, p in solids.items() if k != label],
+            }
+        )
+    return result
 
 
 def counts(evidence, label):

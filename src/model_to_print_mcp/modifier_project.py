@@ -55,11 +55,14 @@ class Band:
 def corners(part):
     ((points, faces),) = part.positioned
     lo, hi = [tuple(map(f, zip(*points))) for f in (min, max)]
+    edges = {(a, b) for f in faces for a, b in zip(f, (*f[1:], f[0]))}
     if (
         part.pose[:9] != AXES
         or len(set(points)) != 8
         or len(points) != 8
         or len(faces) != 12
+        or len(edges) != 36
+        or any(a == b or (b, a) not in edges for a, b in edges)
         or any(x not in (a, b) for p in points for x, a, b in zip(p, lo, hi))
         or any(
             not any(len(set(axis)) == 1 for axis in zip(*(points[i] for i in face)))
@@ -68,6 +71,17 @@ def corners(part):
     ):
         raise ValueError("Expected translated, axis-aligned rectangular solids.")
     return lo, hi
+
+
+def translation_only(value):
+    # Studio rewrites the source matrix translation on save. The component
+    # and build transforms below determine the actual position.
+    m = [float(x) for x in value.split()]
+    return (
+        len(m) == 16
+        and all(map(math.isfinite, m))
+        and all(x == int(i % 5 == 0) for i, x in enumerate(m) if i not in (3, 7, 11))
+    )
 
 
 def settings(archive, *, editable):
@@ -145,6 +159,7 @@ class Printable:
                     parts[1].get("subtype") != "modifier_part"
                     or modifier
                     != {"name": TITLE, "matrix": modifier.get("matrix"), "wall_loops": str(count)}
+                    or not translation_only(modifier["matrix"])
                     or components[1].get(PATH) != components[0].get(PATH)
                     or parts[0].get("id") == parts[1].get("id")
                 ):

@@ -10,6 +10,8 @@ uv run --locked python -m model_to_print_mcp.local_modifier control.3mf collar.3
 
 Open the result **as a project**. Look for **Clamp collar** under the selected object. The box extends 1 mm past each side so its edges sit outside the printable section. Only the box carries the six-wall setting. Keep the project private as it contains the original machine settings and part details. The command sends nothing to a printer.
 
+The command clears the temporary Studio workspace before releasing the project. If a `cleanup_warning` appears after success, the verified project is available. Remove the extra temporary link named in the warning when it is unlocked.
+
 ## Supported case
 
 Use a single Studio plate with uniquely named, unrotated rectangular solids, each with one instance, one mesh component and twelve triangles. Start with one filament, a 0.4 mm nozzle and three Arachne walls saved as explicit desktop overrides. Use whole layers inside the part, with room for all six walls. Existing modifier volumes, local process overrides, height ranges and ambiguous or unsupported paths stop the check.
