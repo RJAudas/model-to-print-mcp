@@ -65,6 +65,7 @@ def test_discovery_explains_reusable_results_and_export_destination():
     tools = {tool.name: tool for tool in run(mcp.list_tools())}
     assert "screw motion" in mcp.instructions
     assert "dimensions_mm" in tools["inspect_scene"].description
+    assert tools["inspect_scene"].inputSchema["properties"]["watch"]["default"] is False
     assert "job_id" in tools["check_mesh"].description
     assert "review_required" in tools["check_mesh"].description
     assert tools["check_mesh"].inputSchema["properties"]["review_required"]["default"] is False
@@ -187,6 +188,66 @@ def service(tmp_path, monkeypatch):
 
 def job(s):
     return run(s.check("test", ["1", "2"]))["job_id"]
+
+
+def test_watch_is_opt_in_and_bound_to_the_inspected_build(service, tmp_path, monkeypatch):
+    ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=lambda: service))
+    launches = []
+    target = "test"
+    original = service.lab.call
+    created = []
+
+    async def call(action, **kw):
+        if action == "create":
+            created.append(kw)
+            return {
+                "rail_id": "1",
+                "carriage_id": "2",
+                "parts": {k: service.lab.parts[k] for k in ("1", "2")},
+            }
+        assert "watch" not in kw
+        return dict(await original(action, **kw), target_id=target)
+
+    def launch(args, **opts):
+        assert "--disable-autoexec" in args and "--offline-mode" in args
+        assert Path(args[args.index("--python") + 1]).name == "viewer.py"
+        assert "-b" not in args and opts["stdin"] == subprocess.DEVNULL
+        root = opts["cwd"]
+        assert root.parent == service.state / "watch"
+        assert Path(opts["env"]["BLENDER_USER_CONFIG"]).parent == root
+        (root / "ready").touch()
+        launches.append(root)
+        return SimpleNamespace(pid=999, poll=lambda: None)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(service.lab, "call", call)
+    monkeypatch.setenv("BLENDER_EXE", str(tmp_path / "missing"))
+    assert "watch" not in run(server.inspect_scene(ctx)).structuredContent
+    run(service.create(target))
+    assert "watch_folder" not in created[-1]
+    with pytest.raises(ValueError, match="historical"):
+        run(server.inspect_scene(ctx, watch=True, evidence_id="a" * 32))
+    with pytest.raises(ValueError, match="BLENDER_EXE"):
+        run(server.inspect_scene(ctx, watch=True))
+    assert not launches
+    binary = tmp_path / "trusted.exe"
+    binary.touch()
+    monkeypatch.setenv("BLENDER_EXE", str(binary))
+    info = run(server.inspect_scene(ctx, watch=True)).structuredContent["watch"]
+    assert info["viewer_pid"] == 999 and "milestone" in info["custom_script_setup"]
+    assert run(service.inspect(watch=True))["watch"] == run(service.inspect())["watch"] == info
+    run(service.create(target))
+    assert len(launches) == 1 and created[-1]["watch_folder"] == str(launches[0])
+    service.viewer.process.poll = lambda: 0
+    run(service.create(target))
+    assert "watch_folder" not in created[-1]
+    assert "watch" not in run(service.inspect())
+    run(service.inspect(watch=True))
+    assert len(launches) == 2 and launches[0] != launches[1]
+    target = "other"
+    assert "watch" not in run(service.inspect())
+    run(service.create(target))
+    assert "watch_folder" not in created[-1]
 
 
 def sample(s, key, fixed=("2", "3"), distance=2):

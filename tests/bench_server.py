@@ -44,5 +44,8 @@ async def pinned():
 
 
 if __name__ == "__main__":
+    # Even if a parent client exports a Blender executable, the pinned bench
+    # must not launch an interactive preview.
+    os.environ.pop("BLENDER_EXE", None)
     server.connect = pinned
     server.main()

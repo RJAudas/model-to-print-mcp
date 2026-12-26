@@ -20,6 +20,8 @@ Start with the [README in the new export folder](docs/tools.md#studio-handoff). 
 
 **Background verification is the default.** Ask for a [picture of the checked geometry or wall paths](docs/tools.md#inspect-the-original-check) without bringing Blender or Studio forward. Failed checks include available diagnostic images. You can inspect the actual settings yourself by opening the **3MF as a project** in Studio. Desktop interaction by an agent requires an explicit request.
 
+**[Watch the build in Blender](docs/tools.md#watch-a-build-in-blender).** Ask “Can I watch you build the chest?” A separate Blender window follows the stages as the agent builds. Choose **Pause** in the 3D Viewport header to move a pin, hide the lid or try a different bevel. **Resume** discards those experiments and shows the latest design from the same angle and zoom. The agent continues checking the original parts.
+
 [Automated tests](docs/testing.md#background-integration-checks) use disposable background Blender instances. Multiple tests can run together while automated Studio jobs queue. Your own application windows stay outside the test workflow.
 
 If a check fails, the useful answer is specific. For example, “The carriage clears the rail through the sampled travel, but the first layer loses an outer wall at the bend.” That tells you where to investigate while keeping the requested fit intact.

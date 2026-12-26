@@ -269,7 +269,37 @@ def remove_object(obj):
         bpy.data.meshes.remove(data)
 
 
-def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
+def publisher(folder):
+    """One writer per build. A completed index entry makes a copy visible to the viewer."""
+    root = Path(folder)
+    index = root / "milestones.json"
+
+    def milestone(label):
+        try:
+            if not (root / "ready").is_file():
+                raise RuntimeError("The preview has closed.")
+            labels = json.loads(index.read_bytes()) if index.exists() else []
+            labels.append(str(label))
+            path = root / f"stage-{len(labels)}.blend"
+            bpy.context.view_layer.update()
+            saved = bpy.ops.wm.save_as_mainfile(
+                filepath=str(path), copy=True, check_existing=False, relative_remap=True
+            )
+            if "FINISHED" not in saved or not path.is_file():
+                raise RuntimeError("Blender did not save the milestone.")
+            temp = root / "milestones.tmp"
+            temp.write_text(json.dumps(labels), encoding="utf8")
+            temp.replace(index)
+            return {"stage": len(labels), "label": labels[-1]}
+        except (OSError, RuntimeError, ValueError) as exc:
+            # An optional preview failure must not undo a successful design edit.
+            print(f"Model to Print preview: {exc}")
+            return {"error": str(exc)}
+
+    return milestone
+
+
+def create(rail_mm, carriage_mm, gap_mm, collection, recovery, watch_folder=None):
     if not (1 <= carriage_mm and carriage_mm + 5 <= rail_mm <= 1000 and 0.01 <= gap_mm <= 1):
         raise ValueError("Use a 0.01–1 mm gap and leave 5 mm of rail before the carriage.")
     if bpy.data.collections.get(collection):
@@ -298,6 +328,8 @@ def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
     ]
     group = bpy.data.collections.new(collection)
     added = []
+    publish = publisher(watch_folder) if watch_folder else None
+    milestones = []
     try:
         bpy.context.scene.collection.children.link(group)
         for role, profile, x, length in (
@@ -308,6 +340,8 @@ def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
             added.append(obj)
             obj["print_slide_id"] = key
             obj["print_slide_role"] = role
+            if publish and role == "rail":
+                milestones.append(publish(f"{collection} rail"))
         ids = [object_id(o) for o in added]
         info = check(ids)
         if not info["passed"]:
@@ -323,8 +357,11 @@ def create(rail_mm, carriage_mm, gap_mm, collection, recovery):
             if right >= 0.001
             else {"axis": "-X", "reverse_mm": right, "travel_mm": left}
         )
+        if publish:
+            milestones.append(publish(f"{collection} rail and carriage"))
         return {
             "collection": group.name,
+            **({"milestones": milestones} if publish else {}),
             "rail_id": ids[0],
             "carriage_id": ids[1],
             "gap_mm": gap_mm,
