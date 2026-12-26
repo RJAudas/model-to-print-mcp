@@ -3,13 +3,15 @@
 import json
 import math
 import re
+import shutil
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
 from .evidence import current
-from .process import SETTINGS, Coupon, _settings, prepare, prepare_project
+from .handoff import digest
+from .process import PRINT_DEFAULTS, SETTINGS, Coupon, _settings, prepare, prepare_project
 from .settings import setting
 from .slice_queue import slot
 from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
@@ -186,6 +188,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         raise SliceError("Check the resolved Studio process profile.") from None
     source = work / "editable.3mf"
     final = batch / f"{folder}.3mf"
+    sliced = batch / f"{folder}.gcode.3mf"
     marks = {f"part-{key}.stl": value for key, value in (wall_bends or {}).items()}
     deadline = time.monotonic() + 100
     if before_slice is not None:
@@ -237,6 +240,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         if before_slice is not None:
             before_slice()
         with attempt(work, name, records) as (test, since):
+            project_hash = digest(candidate)
             (test / "project.json").write_text(json.dumps(settings), encoding="utf8")
             run(
                 studio,
@@ -261,12 +265,17 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
                 report = by_name[Path(item["path"]).name]
                 if item["orientation"]["roots_checked"] and report["status"] != "verified":
                     raise SliceError(f"Could not locate the expected roots on {report['part']}.")
+            # Keep the original in the attempt for private tracing, including on a retry.
+            archive = test / "slice.3mf"
+            hashes = {final.name: project_hash, sliced.name: digest(archive)}
+            with archive.open("rb") as source_file, sliced.open("xb") as target:
+                shutil.copyfileobj(source_file, target)
             candidate.rename(final)
-            return reports, by_name
+            return reports, by_name, hashes
 
     adjusted = False
     try:
-        reports, by_name = inspect_copy("reopen", candidate, settings)
+        reports, by_name, hashes = inspect_copy("reopen", candidate, settings)
     except InterruptedWall:
         if reference or profile.get("seam_position") == "back":
             raise
@@ -274,15 +283,30 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         adjusted = True
         with stage_errors(work, "rear preparation", records):
             candidate, settings = prepare_copy(work, source, inputs, reference, True)
-        reports, by_name = inspect_copy("rear", candidate, settings)
+        reports, by_name, hashes = inspect_copy("rear", candidate, settings)
     for item in records:
         report = by_name[Path(item["path"]).name]
         pose = item["orientation"]
         pose["wall_continuity"] = report
         pose["toolpaths_verified"] = report["status"] == "verified"
+    saved_keys = (
+        "printer_settings_id",
+        "print_settings_id",
+        "filament_settings_id",
+        "nozzle_diameter",
+        "curr_bed_type",
+        "layer_height",
+        *PRINT_DEFAULTS,
+        "seam_position",
+        "initial_layer_line_width",
+        "elefant_foot_compensation",
+    )
     return {
         "status": "sliced",
         "path": f"{folder}/{final.name}",
+        "slice_path": f"{folder}/{sliced.name}",
+        "sha256": hashes,
+        "settings": {key: settings[key] for key in saved_keys if key in settings},
         "plates": len({r["plate"] for r in reports}),
         "wall_generator": "arachne",
         "desktop_overrides": True,

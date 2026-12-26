@@ -28,6 +28,51 @@ def files(root):
     return {p.name: digest(p) for p in root.iterdir() if p.is_file() and p.name != "attempt.json"}
 
 
+def check_handoff(project, attempt, result, settings, reports):
+    batch = project.parent
+    info = result["studio_project"]
+    names = {
+        "readme_path": "README.md",
+        "scene_index_path": "scene-index.json",
+        "wall_evidence_path": "wall-evidence.json",
+        "slice_path": f"{batch.name}.gcode.3mf",
+    }
+    for field, name in names.items():
+        check(info[field] == f"{batch.name}/{name}", "Wrong handoff path.")
+    readme = (batch / "README.md").read_text(encoding="utf8")
+    index = read(batch / "scene-index.json")
+    walls = read(batch / "wall-evidence.json")
+    revision = result["review"]["revision"]
+    check(
+        revision in readme
+        and index["revision"] == walls["revision"] == revision
+        and index["job_id"] == walls["job_id"] == result["job_id"]
+        and index["approved_revision"] == result["approved_revision"]
+        and index["review_state"] == ("approved" if result["approved_revision"] else "direct"),
+        "Handoff revision or approval differs.",
+    )
+    check(
+        index["settings"] == info["settings"]
+        and all(settings[key] == value for key, value in index["settings"].items()),
+        "Handoff differs from the saved settings.",
+    )
+    check(walls["wall_bends"] == reports, "Different wall evidence.")
+    check(
+        {p["file"]: p["plate"] for p in index["parts"]} == {r["part"]: r["plate"] for r in reports},
+        "Different plate assignments.",
+    )
+    hashes = {project.name: digest(project), names["slice_path"]: digest(attempt / "slice.3mf")}
+    check(walls["sha256"] == hashes == info["sha256"], "Different project or slice.")
+    for field, name in (
+        ("editable_project", project.name),
+        ("sliced_copy", names["slice_path"]),
+        ("wall_evidence", names["wall_evidence_path"]),
+    ):
+        check(index[field] == name and f"({name})" in readme, "Different handoff links.")
+        check(index["sha256"][name] == digest(batch / name), "Handoff hash mismatch.")
+    check(digest(batch / names["slice_path"]) == hashes[names["slice_path"]], "Wrong slice.")
+
+
 def check_project(project, folder, result, request):
     with ZipFile(project) as archive:
         settings = json.loads(archive.read(SETTINGS))
@@ -44,6 +89,7 @@ def check_project(project, folder, result, request):
     reports = verify_walls(project, folder, marks, require_archive=True)
     info = result["studio_project"]
     check(reports == info["wall_bends"], "Wall reports differ.")
+    check_handoff(project, folder, result, settings, reports)
     if info.get("reference_cross_check"):
         # Earlier runs only supported the 0.25 mm reference.
         coupon = Coupon(info.get("reference_gap_mm", 0.25))
@@ -166,6 +212,13 @@ def audit(root):
                     project, matched[0][0], result, args
                 )
                 expected.add(str(project.relative_to(root)))
+                for field in (
+                    "readme_path",
+                    "scene_index_path",
+                    "wall_evidence_path",
+                    "slice_path",
+                ):
+                    expected.add(str(Path("exports") / info[field]))
             expected.update(str(Path("exports") / f["path"]) for f in result["files"])
         check(kinds["done"] == 1 and kinds["agentMessage"], "Missing final reply.")
         check(set(state["files"]) == expected, "Unexpected files after turn.")

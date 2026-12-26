@@ -60,6 +60,20 @@ If Studio refuses a slice, report the step (`draft`, `reopen` or `rear`) and the
 
 Use [`wall_bends`](print-orientation.md#verify-load-bearing-bends) to add 1–64 required turns per object ID. These marks supplement the automatic checks and require Studio. `studio_project.wall_bends` lists reports per object and plate. The same report appears in `files[].orientation.wall_continuity`. A qualifying pair of continuous paths is required at each detected or marked turn on each affected layer. `seam_adjusted` indicates that a fresh copy with a rear seam passed after the original seam failed. Check `seam_position` against the intended finish. No Blender edit is retried.
 
+### Studio handoff
+
+Each successful Studio export releases one new folder. Follow `studio_project.readme_path` to its README. The README and `scene-index.json` identify the checked scene, revision, review state, saved settings and each part's plate. An approved export records the exact `approved_revision`. A direct export without approval records `direct` and a null approval. The settings reflect the final project, including any seam adjustment. The separate `slicer_defaults` are starting values.
+
+| Field in `studio_project` | File in the new folder | Use |
+| --- | --- | --- |
+| `path` | `<folder>.3mf` | Open as an editable project without embedded G-code. |
+| `slice_path` | `<folder>.gcode.3mf` | Inspect the test slice that passed, including its embedded plate G-code. |
+| `wall_evidence_path` | `wall-evidence.json` | Read the per-part wall reports for this revision. A part with no detected bends has no verified bend paths. |
+| `scene_index_path` | `scene-index.json` | Match the revision, part IDs, plates and SHA-256 hashes of the three files above. |
+| `readme_path` | `README.md` | Review the same handoff and follow its local links. |
+
+MCP paths start at the output root. Links inside the records start at the batch folder so you can move it as a unit. Keep it private. The records describe that export only. Editing a project later invalidates the match to its test slice. Export a fresh batch after changes. A failed slice, verification or handoff write leaves prior batches untouched. The server never edits an existing project README or a source scene to publish an export.
+
 ## Recovering a job
 
 ### Inspect the original check

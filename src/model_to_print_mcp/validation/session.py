@@ -361,6 +361,7 @@ class Session:
     ):
         import tempfile
 
+        from .. import handoff
         from ..process import PRINT_DEFAULTS
         from ..studio import make_project
         from .bed import AXES
@@ -467,7 +468,16 @@ class Session:
                 # Blender remains interactive while Studio works. Include every
                 # tested obstacle, even those outside the exported batch.
                 await self.recheck(job_id, checks, "while slicing")
-            batch.rename(output_path(root, folder))
+            try:
+                if project["status"] == "sliced":
+                    handoff.stage(
+                        batch, folder, job_id, review, approved_revision, verified, project
+                    )
+                batch.rename(output_path(root, folder))
+            except OSError:
+                raise ValueError(
+                    "Could not release the export handoff. Check local output."
+                ) from None
         return {
             "job_id": job_id,
             "review": dict(review, export_ids=list(ids)),
