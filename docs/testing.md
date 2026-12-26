@@ -146,6 +146,8 @@ Before comparing runs, check the [evaluator scorecard](../.agents/skills/test-mo
 
 Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) with the standard server and scripting available only when the workspace and scripts can be isolated from the maker's desktop and production files. Otherwise report it blocked. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.
 
+The [pre-guidance baseline](modeling-baseline.md) covers 30 fresh sessions and six lid follow-ups. For an authorized repeat, use the [Windows runner](../tests/windows_isolation/README.md). Its preflight checks the pinned servers, scripting and both Studio profiles in temporary threads without sending customer prompts. Keep the host Studio queue available for one case at a time.
+
 Trace a reusable tool result to a design decision and verify the resulting geometry. Preserve the first failure, fix the confirmed cause, then repeat the request in a fresh session. Avoid using raw call counts or the dedicated dovetail generator as evidence of reusable modeling.
 
 ## Slicer check
