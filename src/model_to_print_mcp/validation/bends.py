@@ -4,6 +4,8 @@ import math
 from dataclasses import dataclass
 from itertools import pairwise
 
+from .sections import POSITION_TOLERANCE
+
 
 def unit(vector):
     if abs(vector) < 1e-6:
@@ -23,6 +25,12 @@ class Bend:
         return self.gates[1][0]
 
 
+@dataclass(frozen=True)
+class Unmeasurable:
+    corner: complex
+    reason: str
+
+
 def specified(before, corner, after, side, diameter):
     u, v = corner - before, after - corner
     if not all(1.5 * diameter <= abs(d) <= 12 * diameter for d in (u, v)):
@@ -35,6 +43,38 @@ def specified(before, corner, after, side, diameter):
         abs(u) + abs(v),
         1 if side == "left" else -1,
     )
+
+
+def on_section(bend, loops, diameter):
+    """Locate all three marked points on one local, directed boundary walk."""
+    found = False
+    for loop in loops:
+        hits = [[], [], []]
+        length = 0
+        for a, b in pairwise(loop + [loop[0]]):
+            edge = b - a
+            for (p, _), positions in zip(bend.gates, hits):
+                t = min(1, max(0, ((p - a) / edge).real))
+                if abs(p - (a + t * edge)) <= POSITION_TOLERANCE:
+                    positions.append(length + t * abs(edge))
+            length += abs(edge)
+        if not any(hits):
+            continue
+        if found or not all(hits):
+            return False
+        # Adjacent edges can both match a vertex, including at the loop seam.
+        for positions in hits:
+            if any(
+                abs(math.remainder(s - positions[0], length)) > 2 * POSITION_TOLERANCE
+                for s in positions[1:]
+            ):
+                return False
+        start, corner, end = (bend.side * positions[0] for positions in hits)
+        to_turn, to_exit = (corner - start) % length, (end - start) % length
+        if not 0 < to_turn < to_exit <= bend.length + 7 * diameter:
+            return False
+        found = True
+    return found
 
 
 def automatic(loop, diameter):
@@ -78,30 +118,30 @@ def automatic(loop, diameter):
             continue
         i, j = group[0], group[-1]
         arc_length = sum(abs(edges[k]) for k in group[:-1])
+        center = loop[group[len(group) // 2]]
+        if len(group) % 2 == 0:
+            center = (center + loop[group[len(group) // 2 - 1]]) / 2
         if angle >= 170 or arc_length > 12 * diameter:
             # A long, distributed curve requires an explicit load location.
             if len(group) > 1:
                 continue
-            raise ValueError("Near-reversing inside bend needs geometry review.")
+            yield Unmeasurable(center, "near-reversing inside bend")
+            continue
         a, b = tangents[i - 1], tangents[j]
         mid = unit(a + b)
-        center = loop[group[len(group) // 2]]
-        if len(group) % 2 == 0:
-            center = (center + loop[group[len(group) // 2 - 1]]) / 2
         left = min(3 * diameter, 0.65 * abs(edges[i - 1]))
         right = min(3 * diameter, 0.65 * abs(edges[j]))
         if min(left, right) < 0.5 * diameter:
-            raise ValueError(
-                f"Inside bend at ({center.real:.3f}, {center.imag:.3f}) mm has too little surface to verify."
-            )
+            yield Unmeasurable(center, "too little surface to verify the inside bend")
+            continue
         yield Bend(
             ((loop[i] - a * left, a), (center, mid), (loop[j] + b * right, b)),
             left + right + arc_length,
         )
 
 
-def crossings(run, bend, diameter):
-    """Return depths at entry, turn and exit on a single local extrusion.
+def gate_hits(run, bend, diameter):
+    """Measure local extrusion at entry, turn and exit.
 
     Rotation puts each gate on its own local Y axis. X is distance
     along the contour, and signed Y is depth from that face into the solid.
@@ -127,6 +167,11 @@ def crossings(run, bend, diameter):
             if 0.04 * diameter <= depth <= (3.5 if k == 1 else 2.9) * diameter:
                 hits[k].append((distance + t * length, depth, 1 if delta > 0 else -1))
         distance += length
+    return hits
+
+
+def crossings(run, bend, diameter):
+    hits = gate_hits(run, bend, diameter)
     # Require three ordered crossings with consistent direction. A loop returning
     # the long way around the part cannot establish continuity across the root.
     limit = bend.length + 7 * diameter

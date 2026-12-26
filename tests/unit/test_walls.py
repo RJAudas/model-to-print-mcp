@@ -9,15 +9,140 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
-from wall_case import companion, gcode, project
+from wall_case import companion, gcode, project, tapered_entry
 
+from model_to_print_mcp.evidence import Evidence, current
+from model_to_print_mcp.studio_run import stage_errors
 from model_to_print_mcp.validation.bends import automatic, continuous, specified
 from model_to_print_mcp.validation.placement import UnverifiedPlacement
+from model_to_print_mcp.validation.slice import SliceError
 from model_to_print_mcp.validation.toolpaths import arc, layers
 from model_to_print_mcp.validation.walls import InterruptedWall, WallBend, main, verify_walls
 
 # A 3 mm L, translated by (10,20) on the plate. The inside turn is at (13,23).
 MARK = WallBend(before=[4.2, 3], corner=[3, 3], after=[3, 4.2], material_side="left")
+FILLET = WallBend(before=[5, 3], corner=[3.293, 3.293], after=[3, 5], material_side="left")
+
+
+def test_tapered_rounded_entry_control(tmp_path):
+    p = tapered_entry(tmp_path, 5.5)
+    reverse = FILLET.model_copy(
+        update={"before": FILLET.after, "after": FILLET.before, "material_side": "right"}
+    )
+    (report,) = verify_walls(p, tmp_path, {"angle": [FILLET, reverse]})
+    assert report == {
+        "plate": 1,
+        "part": "angle",
+        "status": "verified",
+        "minimum_confirmed_walls": 2,
+        "layers": 7,
+        "automatic_checks": 7,
+        "requested_bends": 2,
+        "requested_checks": 14,
+        "locations": [{"plate_xy_mm": [13.293, 23.293], "first_layer": 1, "last_layer": 7}],
+    }
+
+
+def test_taper_displaces_only_mark_entry_despite_continuous_paths(tmp_path):
+    p = tapered_entry(tmp_path, 4.6)
+    partial = FILLET.model_copy(update={"z_range_mm": (0, 0.6)})
+    (report,) = verify_walls(p, tmp_path, {"angle": [partial]})
+    assert report["automatic_checks"] == 7 and report["requested_checks"] == 3
+    with pytest.raises(SliceError, match=r"angle, layer 4, Z 0.8.*mark 1.*unverified.*section"):
+        verify_walls(p, tmp_path, {"angle": [FILLET]})
+
+
+def test_every_failed_turn_survives_managed_refusal(tmp_path, monkeypatch):
+    p = tapered_entry(tmp_path, 4.2, cut=True)
+    monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "private"))
+    evidence = Evidence({}, stage="reopen")
+    token = current.set(evidence)
+    try:
+        with pytest.raises(SliceError) as error, stage_errors(tmp_path, "reopen", []):
+            verify_walls(p, tmp_path, {"angle": [FILLET]})
+    finally:
+        current.reset(token)
+    message = str(error.value)
+    assert str(tmp_path) not in message
+    for layer, z, kind, reason in [
+        (1, 0.2, "automatic", "inner wall"),
+        (1, 0.2, "mark 1", "inner wall"),
+        (4, 0.8, "automatic", "too little surface"),
+        (4, 0.8, "mark 1", "section"),
+    ]:
+        location = f"Plate 1, angle, layer {layer}, Z {z} mm, plate XY (13.293, 23.293) mm"
+        status = "interrupted" if layer == 1 else "unverified"
+        assert re.search(rf"{re.escape(location)}.*{kind}.*{status}.*{reason}", message)
+    assert evidence.views["walls_reopen"]["layer"] == 1
+    assert "inner wall" in evidence.views["walls_reopen"]["problem"]
+
+
+def test_interrupted_rounded_entry_is_still_a_wall_failure(tmp_path):
+    p = tapered_entry(tmp_path, 5.5, cut=True)
+    with pytest.raises(InterruptedWall, match=r"angle, layer 1.*inner wall"):
+        verify_walls(p, tmp_path, {"angle": [FILLET]})
+
+
+@pytest.mark.parametrize(
+    "change", [{"corner": (3.04, 3.04)}, {"after": (2.96, 4.2)}, {"material_side": "right"}]
+)
+def test_required_turn_must_follow_the_boundary(tmp_path, change):
+    p = project(tmp_path)
+    with pytest.raises(SliceError, match="mark 2.*unverified.*section"):
+        verify_walls(p, tmp_path, {"angle": [MARK, MARK.model_copy(update=change)]})
+
+
+def test_cli_reports_breaks_and_missing_local_paths_across_plates(tmp_path, monkeypatch, capsys):
+    p = project(tmp_path, 2)
+    (tmp_path / "plate_1.gcode").write_text(gcode("G1 E-1", 4))
+    blocks = gcode().split("; CHANGE_LAYER")
+    # Keep labeled outer paths elsewhere on layer 2, then omit layer 3's
+    # paths entirely. Other layers still establish the plate position.
+    blocks[2] = blocks[2].split("G1 X16 Y22.8")[0]
+    blocks[3] = blocks[3].split("; FEATURE: Outer wall")[0]
+    (tmp_path / "plate_2.gcode").write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    monkeypatch.setattr(sys, "argv", ["walls", str(p), str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    result = capsys.readouterr()
+    assert exc.value.code == 1 and not result.out
+    assert re.search("Plate 1, angle, layer 4.*interrupted.*inner wall", result.err)
+    for layer in (2, 3):
+        assert re.search(
+            rf"Plate 2, angle, layer {layer}.*13.000, 23.000.*unverified.*missing wall paths",
+            result.err,
+        )
+
+
+def test_unmeasurable_flank_does_not_hide_another_turn(tmp_path):
+    # A slot with one too-short entry at the right root and a long left wall.
+    profile = [(0, 0), (16, 0), (16, 3.2), (9, 3.2), (9, 3), (3, 3), (3, 12), (0, 12)]
+    p = project(tmp_path, sections=[(0, profile), (0.8, profile)])
+    (tmp_path / "plate_1.gcode").write_text(gcode("G1 E-1"))
+    companion(p)
+    with pytest.raises(SliceError) as error:
+        verify_walls(p, tmp_path)
+    message = str(error.value)
+    assert message.count("too little surface") == 4
+    assert re.search("layer 2.*19.000, 23.000.*unverified.*too little surface", message)
+    assert re.search("layer 2.*13.000, 23.000.*interrupted.*inner wall", message)
+
+
+def test_missing_mark_samples_include_their_ranges_and_block_retry(tmp_path):
+    p = project(tmp_path)
+    (tmp_path / "plate_1.gcode").write_text(gcode("G1 E-1"))
+    companion(p)
+    marks = [
+        MARK.model_copy(update={"z_range_mm": interval}) for interval in [(0, 0.02), (0.2, 0.21)]
+    ]
+    with pytest.raises(SliceError) as error:
+        verify_walls(p, tmp_path, {"angle": marks})
+    message = str(error.value)
+    assert "interrupted" in message
+    for i, interval in enumerate(("[0, 0.02)", "[0.2, 0.21)"), 1):
+        assert f"angle, Z range {interval} mm, plate XY (13.000, 23.000) mm, mark {i}" in message
+    assert message.count("No layer sampled") == 2
 
 
 def test_all_layers_and_local_height_request(tmp_path):

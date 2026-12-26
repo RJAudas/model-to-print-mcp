@@ -75,13 +75,20 @@ For example, the following `wall_bends` argument checks the inside corner of an 
 
 Measure the three surface points in millimeters from the oriented print copy's minimum XY, before Studio arranges it on the bed. Follow the boundary from before to after. Indicate which side of that walk contains solid material. Place each end point about three nozzle diameters from the turn, within 1.5–12 diameters. For an outside corner at the origin, try `[0,1.2]`, `[0,0]`, `[1.2,0]` with material on the left. A Z interval includes layer midpoints from the lower limit up to but excluding the upper limit. Omit it for the whole height. An empty interval, missing ID or unverified mark fails the request. Repeat marks on every new export and revise them after geometry or orientation changes.
 
+Marks stay at the supplied XY coordinates. At every applicable layer, all three points must match one local boundary in order on the specified side, within 0.005 mm. If a taper moves the surface away from a mark, nearby wall paths cannot verify it. Use separate height ranges and matching points to cover the entire critical turn through a change in section.
+
 Before checking any bend, the verifier matches every project plate to the fresh slice. Studio can report object bounds in project coordinates while each G-code file starts at its own plate origin. The verifier derives one XY offset per plate and applies it to the model sections and marked bends together. It leaves the G-code and slice report unchanged.
 
 The sliced 3MF supplies a local first-layer footprint for each object. Even a footprint that matches the model's size can be displaced. The verifier checks its center against opposing straight outer walls of equal width. It requires at least two later layers of evidence per axis and checks every measurable layer for disagreement beyond 0.005 mm. Each printable model instance must belong to exactly one plate.
 
 Very short parts, uneven brims, missing labels or shapes without suitable straight walls can leave continuity **unverified**. The first affected plate and part block the whole batch without a seam retry.
 
-On a confirmed continuity failure the MCP can move the seam to the back once on a private candidate, then rerun the entire slice and checks with fresh evidence. A remaining failure withholds the batch and identifies the object, plate, layer, height and plate XY. Use the marked wall diagram when available. Check the seam, the amount of material at the root and the build direction. No automatic change to part dimensions or installed presets occurs.
+Once placement is established, the verifier reports each failed automatic turn and numbered mark with its plate, part, layer, height, plate XY and reason. A mark between layer midpoints shows its unsampled height range. Either result below withholds the batch.
+
+- **Unverified** means the check lacks evidence. For example, a rounded entry may leave too little adjacent surface to measure a bend. Check the section, marks and local wall paths. Any unverified turn prevents a seam retry, even if another layer has a confirmed interruption.
+- **Interrupted** means a measurable turn lacks two distinct continuous walls. Check the seam, material at the root and build direction. If these are the only failures, the MCP can move the seam to the back once on a private candidate and repeat the entire slice and checks.
+
+Use the first failed layer diagram when available. No automatic change to part dimensions or installed presets occurs.
 
 Read `orientation.wall_continuity` on every file. Counts are bend and layer pairs. `locations` shows up to 16 plate coordinates with the first and last layers seen. `locations_truncated` means the report was shortened. `verified` applies to the tested bends. `no_bends_detected` and a missing Studio configuration give no evidence of wall continuity. A physical trial is still needed to establish strength.
 

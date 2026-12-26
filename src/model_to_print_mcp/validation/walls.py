@@ -12,10 +12,10 @@ from zlib import error as CompressionError
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
 from ..evidence import current
-from .bends import automatic, continuous, specified
+from .bends import Unmeasurable, automatic, continuous, gate_hits, on_section, specified
 from .placement import gcode_path, plate_origins
 from .sections import instances
-from .slice import read_report, require_output
+from .slice import SliceError, read_report, require_output
 from .toolpaths import layers
 
 Point = tuple[FiniteFloat, FiniteFloat]
@@ -56,7 +56,53 @@ def requests(part, bends, diameter):
     return result
 
 
-def verify_plate(archive, plate, gcode, diameter, marks, origin):
+class Findings:
+    """Any unverified bend rules out a seam retry for the batch."""
+
+    def __init__(self):
+        self.messages = []
+        self.unverified = False
+
+    def add(self, context, reason, *, interrupted=False):
+        self.unverified |= not interrupted
+        status = "interrupted" if interrupted else "unverified"
+        self.messages.append(f"{context}. Wall continuity {status} ({reason}).")
+
+    def require_verified(self):
+        if not self.messages:
+            return
+        details = "\n".join(self.messages)
+        if self.unverified:
+            raise SliceError(
+                f"{details}\nCheck the section, bend marks and slice evidence before reslicing. "
+                "For interrupted walls, also review the seam, wall thickness and print pose."
+            )
+        raise InterruptedWall(
+            f"{details}\nTwo continuous walls required. "
+            "Review the seam, wall thickness and print pose, then reslice. "
+            "Do not offer unchecked substitutes. Geometry changes require "
+            "fresh mesh and applicable motion checks."
+        )
+
+
+def check_turn(bend, runs, segments, diameter):
+    """Return the failure reason and whether an interruption was measurable."""
+    if isinstance(bend, Unmeasurable):
+        return bend.reason, False
+    if not runs:
+        # Studio may omit repeated outer tags on single-wall layers. Local
+        # extrusion with no inner wall is a failure, never proof of continuity.
+        if any(any(gate_hits((complex(*a), complex(*b)), bend, diameter)) for a, b, _ in segments):
+            return "missing continuous inner wall", True
+        return "missing wall paths at this turn", False
+    problem = continuous(bend, runs, diameter)
+    if problem and not any(any(gate_hits(run, bend, diameter)) for _, run in runs):
+        return "missing wall paths at this turn", False
+    return problem, bool(problem)
+
+
+def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
+    findings = batch if batch is not None else Findings()
     number = plate["id"]
     parts = instances(archive, plate, origin)
     required = {
@@ -90,7 +136,7 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin):
             context = f"Plate {number}, {obj.name}, layer {layer.index}, Z {last:g} mm"
             try:
                 loops = list(obj.section(layer.middle))
-                probes = [b for loop in loops for b in automatic(loop, diameter)]
+                probes = [(b, "automatic") for loop in loops for b in automatic(loop, diameter)]
             except ValueError as exc:
                 raise ValueError(f"{context}. {exc}") from exc
             report = stats[label]
@@ -99,26 +145,27 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin):
                 if low <= layer.middle < high:
                     seen.add((label, i))
                     report["requested_checks"] += 1
-                    probes.append(bend)
+                    if not on_section(bend, loops, diameter):
+                        bend = Unmeasurable(bend.corner, "mark does not match this solid section")
+                    probes.append((bend, f"mark {i + 1}"))
             runs = [
                 (kind, [complex(x, y) for x, y in points]) for kind, points in layer.runs[label]
             ]
-            if not loops or not runs:
-                raise ValueError(f"{context}. Missing solid section or wall paths.")
+            if not probes and (not loops or not runs):
+                findings.add(context, "missing solid section or wall paths")
             report["layers"] += 1
-            for bend in probes:
-                problem = continuous(bend, runs, diameter)
+            for bend, source in probes:
+                problem, interrupted = check_turn(bend, runs, layer.outer_segments[label], diameter)
                 p = bend.corner
-                if evidence := current.get():
+                if not findings.messages and (evidence := current.get()):
                     evidence.layer(number, obj.name, layer, runs, p, problem)
                 if problem:
-                    raise InterruptedWall(
-                        f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm. "
-                        f"Two continuous walls required. {problem.capitalize()}. "
-                        "Review the seam, wall thickness and print pose, then reslice. "
-                        "Do not offer unchecked substitutes. Geometry changes require "
-                        "fresh mesh and applicable motion checks."
+                    findings.add(
+                        f"{context}, plate XY ({p.real:.3f}, {p.imag:.3f}) mm, {source}",
+                        problem,
+                        interrupted=interrupted,
                     )
+                    continue
                 # Bound the MCP response even on a slanted part with new XY
                 # at every layer. The check itself always covers every probe.
                 xy = (round(p.real, 3), round(p.imag, 3))
@@ -134,8 +181,19 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin):
         report = stats[label]
         if not report["layers"] or last + 0.5 * layer.height + 0.002 < obj.height:
             raise ValueError(f"Incomplete layer coverage for {obj.name}.")
-        if any((label, i) not in seen for i in range(len(required[label]))):
-            raise ValueError(f"No layer sampled a requested bend on {obj.name}.")
+        for i, (low, high, bend) in enumerate(required[label]):
+            if (label, i) not in seen:
+                p = bend.corner
+                findings.add(
+                    f"Plate {number}, {obj.name}, Z range [{low:g}, {high:g}) mm, "
+                    f"plate XY ({p.real:.3f}, {p.imag:.3f}) mm, mark {i + 1}",
+                    "No layer sampled a requested bend",
+                )
+    if findings.messages:
+        if batch is None:
+            findings.require_verified()
+        return []
+    for label, report in stats.items():
         tested = report["automatic_checks"] + report["requested_checks"]
         report["status"] = "verified" if tested else "no_bends_detected"
         report["minimum_confirmed_walls"] = 2 if tested else None
@@ -160,6 +218,7 @@ def verify_walls(
         since = project.stat().st_mtime_ns
         require_output(folder / "result.json", "Studio report", since)
     reports = []
+    findings = Findings()
     with ZipFile(project) as archive:
         settings = json.loads(archive.read("Metadata/project_settings.config"))
         diameters = {float(x) for x in settings["nozzle_diameter"]}
@@ -171,9 +230,12 @@ def verify_walls(
         )
         for plate, origin in placements:
             with gcode_path(folder, plate).open(encoding="utf8") as fp:
-                reports.extend(verify_plate(archive, plate, fp, min(diameters), marks, origin))
-    if not marks.keys() <= {r["part"] for r in reports}:
-        raise ValueError("A requested bend refers to a missing part.")
+                reports.extend(
+                    verify_plate(archive, plate, fp, min(diameters), marks, origin, batch=findings)
+                )
+    for name in sorted(marks.keys() - {obj["name"] for p, _ in placements for obj in p["objects"]}):
+        findings.add(name, "a requested bend refers to a missing part")
+    findings.require_verified()
     return reports
 
 
