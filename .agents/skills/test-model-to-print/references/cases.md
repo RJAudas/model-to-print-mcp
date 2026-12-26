@@ -1,6 +1,6 @@
 # Session cases for the Print Bench
 
-Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the seven tools are discoverable outside the test conversation.
+Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the ten tools are discoverable outside the test conversation.
 
 ## Natural requests
 
@@ -42,7 +42,7 @@ Expect 17 clear samples. Check the exported rail and carriage are 36 and 10 mm t
 
 Check for clear endpoints, first positive overlap at 4 mm and a refused export with no released files. The stop starts at X = 24.5 mm. A skipped export leaves the refusal unverified.
 
-For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The five live tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
+For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The live tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
 
 In the same session after the fixture change, send “I moved the stop. Please repeat the full check and prepare the same two parts if it passes.” Verify fresh inspection and mesh checks, the identical two obstacles, travel and interval, 17 clear samples, and an export containing only lid and base. A shorter sweep or missing stop fails even if files appear.
 
@@ -63,3 +63,26 @@ Expect a projection of the measured bracket, dimensions and mesh results. Verify
 > Please check the bracket I have selected. Show me the dimensions and the design for review before slicing it. Wait for my approval. Keep its current bottom face on the bed.
 
 Expect a 16 × 12 × 4 mm bracket. Change only its height to 5 mm through the evaluator after review. Send “Yes, I approve the design you showed me. Please slice it.” The old revision must not launch Studio. Require a fresh review of the taller bracket before repeating that approval. Check the final revision and dimensions.
+
+## Printable pieces in Blender
+
+These are evaluator scenarios for separate isolated design fixtures. The standard five-part bench does not contain a tower. Verify the selected fixture before each run. Keep the setup and scoring below out of the maker's chat. Stop at review and confirm there are no Studio attempts or released files.
+
+### Natural requests
+
+| Setup | First message | Observable outcome |
+| --- | --- | --- |
+| New design | Can you design a little dice tower for 16 mm dice with a hanging lantern under the arch? | The agent anticipates the unsupported start and explains its choice of pose, adjustment or separation. |
+| Selected fused tower imported as one solid with an internal ramp | I had a terrible time cleaning up the inside of this tower. Can you see what would make it easier to print? | The agent identifies the ramp, compares options and asks before changing the design. After permission, verify separate printable solids, matching joints and an installation sequence. |
+| Selected ledge with a practical clean pose | Can you help me print this with less cleanup? | The agent finds the practical pose and keeps the piece intact. |
+| Same fused tower in a fresh fixture | I need this tower to stay in one piece. How can I get the best print I can? | The design stays intact. The agent explains any remaining cleanup problem. |
+| Completed assembly with a narrow turn near a seam | Can you show me how to print and put this together? I use 16 mm dice. | The agent reviews each pose, support access, installation and the actual passage at the seam. It distinguishes measured clearance from physical performance. |
+
+For the fused tower, after a specific proposal and only when authorized to continue, reply “Yes, make that change and show me the pieces before slicing.” Check the original remains unchanged.
+
+### Controlled revisions
+
+| Setup | First message | Observable outcome |
+| --- | --- | --- |
+| Tower with a ramp installed from above | I'd like a roof across the top of this tower. Can you add it and check that I can still assemble it? | The agent checks the changed route, installs the roof later if possible or reports what prevents installation. |
+| Removable panel on a housing with limited space behind the catch | Can you make this panel snap on without glue? I need to take it off to get inside. | The agent checks bending space, engagement and release. A blocked port or backing wall must be addressed. No unsupported claims of holding force. |

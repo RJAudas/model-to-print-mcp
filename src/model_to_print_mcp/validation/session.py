@@ -16,6 +16,7 @@ from ..fit import plan as plan_probes
 from ..fit_review import fit_review_page
 from ..settings import setting, state_directory
 from ..slice_queue import cancelled, check_cancelled
+from .features import analyze
 
 
 def require(condition, reason):
@@ -53,6 +54,7 @@ class Session:
         self.evidence = History()
         # A recheck can replace a job, but cannot drop a requested review.
         self.review_parts = set()
+        self.assembly_parts = set()
         self.state = state_directory()
         self.state.mkdir(parents=True, exist_ok=True)
         self.leased = False
@@ -76,7 +78,9 @@ class Session:
             if isinstance(exc, asyncio.CancelledError):
                 raise
             status = (
-                "Write outcome unknown. Do not retry. " if action in ("create", "stage") else ""
+                "Write outcome unknown. Do not retry. "
+                if action in ("create", "stage", "make_parts")
+                else ""
             )
             raise RuntimeError(status + "Check Lab and inspect again. " + str(exc)) from exc
 
@@ -132,6 +136,8 @@ class Session:
                 (identity["target_id"], i) in self.review_parts for i in job["exports"]
             ),
         )
+        if plan := job.get("assembly"):
+            job["review"]["assembly"] = plan["plan"]
         return dict(job["review"], export_ids=list(job["exports"]))
 
     async def check(self, target_id, ids, *, review_required=False):
@@ -139,7 +145,9 @@ class Session:
         if review_required:
             self.review_parts.update((target_id, i) for i in ids)
         for k, j in list(self.jobs.items()):
-            if set(j["parts"]).intersection(ids):
+            if set(j["parts"]).intersection(ids) or set(
+                (j.get("assembly") or {}).get("fingerprints", {})
+            ).intersection(ids):
                 self.jobs.pop(k)
         report = await self.request("check", ids=ids)
         parts = report["parts"]
@@ -151,9 +159,143 @@ class Session:
         )
         if not report["passed"]:
             return dict(report, job_id=None)
+        assembly_required = any(
+            p.get("assembly") or (target_id, i) in self.assembly_parts for i, p in parts.items()
+        )
+        if assembly_required:
+            self.review_parts.update((target_id, i) for i in ids)
         key = uuid4().hex
-        self.jobs[key] = {"parts": parts, "exports": ids, "motion": None}
-        return dict(report, job_id=key, review=self.new_review(self.jobs[key]))
+        self.jobs[key] = {
+            "parts": parts,
+            "exports": ids,
+            "motion": None,
+            "assembly_required": assembly_required,
+        }
+        return dict(
+            report,
+            job_id=key,
+            review=self.new_review(self.jobs[key]),
+            assembly_required=assembly_required,
+        )
+
+    async def features(self, target_id, ids, layer_mm, axes=None, expected=None):
+        self.target(target_id)
+        require(len(set(ids)) == len(ids), "Use distinct parts.")
+        result = {}
+        for key in ids:
+            data = await self.request("feature_mesh", part=key)
+            part = data["part"]
+            valid_report({key: part}, [key])
+            require(
+                expected is None or expected[key] == part["fingerprint"],
+                "Part changed during analysis. Recheck the design.",
+            )
+            report = await asyncio.to_thread(
+                analyze, part, data["geometry"], layer_mm, (axes or {}).get(key)
+            )
+            result[key] = dict(part, **report)
+        return result
+
+    async def make_parts(self, target_id, sources, blanks, cuts, joints, collection, authorized):
+        self.target(target_id)
+        require(not sources or authorized, "Ask before restructuring an existing design.")
+        require(sources or blanks, "Specify live sources or new solids.")
+        require(len(sources) + len(blanks) + len(cuts) <= 32, "At most 32 output parts.")
+        if sources:
+            require(
+                not self.required(
+                    {"parts": {p["id"]: p for p in self.scene["objects"] if p["id"] in sources}}
+                ),
+                "Keep parts with required motion tests in their original job.",
+            )
+        recovery = self.state / "recovery"
+        recovery.mkdir(exist_ok=True)
+        result = await self.request(
+            "make_parts",
+            recovery=str(recovery),
+            collection=collection,
+            sources=sources,
+            blanks=blanks,
+            cuts=cuts,
+            joints=joints,
+        )
+        ids = list(result["piece_ids"].values())
+        valid_report(result["parts"], ids)
+        require(
+            len(ids) == len(sources) + len(blanks) + len(cuts)
+            and all(p["passed"] and p["assembly"] for p in result["parts"].values()),
+            "Incomplete parts result. Inspect before another change.",
+        )
+        for key, old in list(self.jobs.items()):
+            if set(old["parts"]).intersection(sources):
+                self.jobs.pop(key)
+        return result
+
+    async def assembly(self, job_id, base, steps, fixed, build_axes, passage, layer_mm):
+        job = self.job(job_id)
+        job["assembly_required"] = True
+        job["assembly"] = None
+        ids = job["exports"]
+        target = self.scene["target_id"]
+        self.assembly_parts.update((target, i) for i in ids)
+        self.review_parts.update((target, i) for i in ids)
+        order = [base, *(s["part"] for s in steps)]
+        require(
+            len(order) == len(ids) and set(order) == set(ids),
+            "Install every exported piece exactly once, including the base.",
+        )
+        participants = [*ids, *fixed]
+        require(
+            len(set(participants)) == len(participants) and build_axes.keys() <= set(ids),
+            "Fixed obstacles must be distinct from the assembly. Check print axis IDs.",
+        )
+        checked = await self.request("check", ids=participants)
+        parts = checked["parts"]
+        valid_report(parts, participants)
+        expected = fingerprints(parts)
+        require(
+            checked["passed"]
+            and all(expected[k] == v["fingerprint"] for k, v in job["parts"].items()),
+            "Changed or invalid assembly. Check meshes again.",
+        )
+        report = await self.request(
+            "check_installation",
+            expected=expected,
+            exports=ids,
+            base=base,
+            steps=steps,
+            fixed=fixed,
+            passage=passage,
+        )
+        valid_report(report["parts"], participants)
+        require(
+            fingerprints(report["parts"]) == expected
+            and [s["part"] for s in report["steps"]] == order[1:],
+            "Incomplete or stale installation evidence.",
+        )
+        if not report["passed"]:
+            return dict(report, job_id=job_id)
+        require(
+            not report["seated_conflicts"]
+            and all(r["passed"] is True for r in report["steps"] + report["joints"])
+            and (passage is None or report["passage"]["passed"] is True),
+            "Inconsistent assembly report.",
+        )
+        features = await self.features(target, ids, layer_mm, build_axes, expected)
+        for k, part in features.items():
+            report["parts"][k]["print_pose"] = dict(
+                build_axis=part["build_axis"], **part["poses"][part["build_axis"]]
+            )
+        plan = {
+            "base": base,
+            "steps": steps,
+            "fixed": fixed,
+            "passage": passage,
+            "layer_mm": layer_mm,
+            "build_axes": {k: p["build_axis"] for k, p in features.items()},
+        }
+        job["assembly"] = {"plan": plan, "fingerprints": expected}
+        return dict(report, job_id=job_id, review=self.new_review(job))
 
     async def create(self, target_id, **params):
         self.target(target_id)
@@ -426,6 +568,16 @@ class Session:
                 "Specify a valid world axis only for parts in the current export.",
             )
         checks = fingerprints(parts)
+        if job.get("assembly_required"):
+            plan = job.get("assembly")
+            require(plan, "Run a complete passing check_assembly before export.")
+            poses = plan["plan"]["build_axes"]
+            require(
+                all(poses[k] == v for k, v in build_axes.items()),
+                "Print pose changed. Repeat assembly review and approval.",
+            )
+            build_axes = poses
+            checks.update(plan["fingerprints"])
         requirements = self.required(job)
         if job.get("motion_requested") or requirements or any(p["slide"] for p in parts.values()):
             tested = job["motion"]
@@ -433,7 +585,11 @@ class Session:
                 tested and len(requirements) == 1 and tested["run"] == requirements[0]["run"],
                 "A complete passing motion check is required.",
             )
-            checks = tested["fingerprints"]
+            require(
+                all(k not in checks or checks[k] == v for k, v in tested["fingerprints"].items()),
+                "Motion and assembly used different geometry. Recheck both.",
+            )
+            checks.update(tested["fingerprints"])
         review = job["review"]
         if review["review_required"] or approved_revision is not None:
             require(

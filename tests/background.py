@@ -12,6 +12,7 @@ assert bpy.app.background and not bpy.data.filepath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fit_allowances import check_fit_allowances
+from print_parts import check_parts
 
 from model_to_print_mcp.blender import core
 
@@ -308,6 +309,7 @@ def main():
         bracket(target)
         slide(target, temp)
         lid(target)
+        check_parts(run, rejects, target, temp)
         switch_project(target, temp)
 
 

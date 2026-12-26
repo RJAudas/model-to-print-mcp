@@ -79,6 +79,8 @@ def inspect():
                 else None,
                 "slide": obj.get("print_slide_id", ""),
                 "role": obj.get("print_slide_role", ""),
+                "assembly": obj.get("print_kit", ""),
+                "piece": obj.get("print_piece", ""),
             }
         )
     return dict(info, objects=objects, count=len(objects))
@@ -176,10 +178,18 @@ def measure(obj, graph):
         slide = obj.get("print_slide_id", "")
         role = obj.get("print_slide_role", "")
         digest = token(vertices, faces, triangles, [tuple(row) for row in matrix], slide, role)
+        kit = obj.get("print_kit", "")
+        piece = obj.get("print_piece", "")
+        unchanged = obj.get("print_built") == digest
+        if kit:
+            digest = token(digest, kit, piece, obj.get("print_recipe"), unchanged)
         report = {
             "id": object_id(obj),
             "name": obj.name,
             "fingerprint": digest,
+            "assembly": kit,
+            "piece": piece,
+            "as_built": unchanged,
             "bounds_mm": [lo, hi],
             "dimensions_mm": [b - a for a, b in zip(lo, hi)],
             "volume_mm3": volume,
@@ -233,7 +243,25 @@ def check(ids, capture=False):
 
 
 def operations():
-    return {"check": check, "create": create, "motion": motion, "stage": stage}
+    # Lab executes the concatenated bundle. Offline Blender imports the modules.
+    if "make_parts" in globals():
+        extra = {k: globals()[k] for k in ("make_parts", "feature_mesh", "check_installation")}
+    else:
+        from .assembly import check_installation
+        from .parts import feature_mesh, make_parts
+
+        extra = {
+            "make_parts": make_parts,
+            "feature_mesh": feature_mesh,
+            "check_installation": check_installation,
+        }
+    return {
+        "check": check,
+        "create": create,
+        "motion": motion,
+        "stage": stage,
+        **extra,
+    }
 
 
 def prism(profile, x0, length):

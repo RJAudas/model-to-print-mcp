@@ -1,6 +1,6 @@
 # Model to Print MCP tools
 
-The server advertises five live Blender tools and two file tools. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. Both file tools remain available. A missing input directory affects only the file tools.
+The server advertises eight live Blender tools and two file tools. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. Both file tools remain available. A missing input directory affects only the file tools.
 
 ## Prepare an existing STL
 
@@ -46,6 +46,10 @@ Creating parts saves a recovery copy in the private state directory before editi
 
 For example, a live rail measuring 48 × 16 × 6 mm needs a 49 × 17 mm tray opening for 0.5 mm clearance on each side. The agent can use this measurement to model a tray directly. The dovetail generator only creates its own rail and carriage. Existing parts can go straight to mesh and motion checks.
 
+## Choose and build printable pieces
+
+Use [the parts workflow](print-parts.md) to compare keeping a design together with printing a feature separately. `analyze_print_features` reads live geometry. `make_print_parts` works in a fresh collection. Check all the resulting pieces together with `check_mesh`, then use `check_assembly` for the installation order and review. A generated assembly requires its latest passing assembly check and approval before export.
+
 ## Check and sample
 
 - `check_mesh(target_id, part_ids, review_required=False)` accepts 1–32 distinct IDs for the export. It reads evaluated viewport geometry with world transforms. Each object must have one connected closed solid, positive signed volume, consistent winding and no boundary, non-manifold or tiny edges or degenerate faces. Review the per-part counts. A failed check returns no job. A new check supersedes prior overlapping jobs in that session.
@@ -67,7 +71,7 @@ When the maker asks to review before slicing, set `review_required=true` on the 
 
 Wait for approval of that specific design. Pass its `review.revision` as `approved_revision` on export. A new successful check issues a new revision, even on the same job. For example, moving a stop outside the exported pair and repeating a clear sweep still requires fresh approval. A missing required approval or any mismatched approval blocks export before staging. The result echoes the review and supplied approval.
 
-The revision covers the live evaluated parts and tested obstacles on that target. Selection, renaming a part, unrelated objects and slicer settings are outside its scope. The client communicates the maker's decision. The server cannot authenticate that conversation. Direct requests still work without a review flag. A review request follows the marked part IDs on the same target through rechecks in this session, including STL-only export. After reconnecting or changing targets, explicitly request review again. Never transfer approval to another job.
+The revision covers the live evaluated parts and tested obstacles on that target. Selection, renaming a part, unrelated objects and slicer settings are outside its scope. The client communicates the maker's decision. The server cannot authenticate that conversation. Ordinary mesh jobs with no assembly or review requirement can still export directly. A review request follows the marked part IDs on the same target through rechecks in this session, including STL-only export. After reconnecting or changing targets, explicitly request review again. Never transfer approval to another job.
 
 ## Export
 

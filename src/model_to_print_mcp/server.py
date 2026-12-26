@@ -11,6 +11,7 @@ from . import plates
 from .evidence import respond
 from .fit import FitReview
 from .lab import LazyLab, connect
+from .parts import Blank, Cut, Installation, Joint, Passage
 from .standalone import check_slice
 from .stl_input import prepare
 from .validation.session import Session
@@ -51,7 +52,16 @@ mcp = FastMCP(
         "Use prepare_stl for a standalone STL, never to bypass a refused live export. "
         "Inspect the intended live Blender project before modeling. Reuse its measured "
         "dimensions, solid checks and straight motion samples when they inform a design. "
-        "The only geometry generator is a dovetail slide. There is no rotational or "
+        "Plan printable pieces proactively for new Blender designs and revisit when shapes "
+        "change. Use analyze_print_features on actual geometry, including fused solids. "
+        "Compare orientation or a minor adjustment with splitting. Prefer fewer pieces "
+        "when comparable. Honor one-piece and no-glue constraints. Ask before restructuring "
+        "an existing design or materially changing assembly, function or appearance. "
+        "Use make_print_parts and check_assembly for pieces and joints. Review print poses, "
+        "support removal, assembly order and intended function. Resolve or flag obstructions. "
+        "Distinguish estimated behavior, approved slice results and physical trials. "
+        "For new and revised print designs require fresh approval before slicing. "
+        "There is no rotational or "
         "screw motion test. Explain relevant limits. If you use another modeling route, "
         "distinguish its evidence from checks run here. Never substitute unchecked "
         "geometry for a refused export. For review before slicing, set review_required "
@@ -113,7 +123,9 @@ async def prepare_stl(
     No assembly clearance, motion or live approval. Never bypass a refused export.
     """
     marks = [mark.model_dump(mode="json") for mark in wall_bends or []]
-    return await prepare(source, units, expected_dimensions_mm, load_axes, folder, build_axis, marks)
+    return await prepare(
+        source, units, expected_dimensions_mm, load_axes, folder, build_axis, marks
+    )
 
 
 @mcp.tool()
@@ -168,7 +180,8 @@ async def check_mesh(
     Use IDs from inspect_scene or creation. Check the parts intended for export
     together. Review per-part errors before revising a design. Only a pass gives
     a job_id for sample_linear_motion or export_stl. Recheck after edits.
-    Set review_required=true when the maker requests review before slicing.
+    Set review_required=true for new designs, edits or review requests.
+    When assembly_required is true run check_assembly on the job before review.
     Show the latest review (Blender PID, file, scene, revision) and checked design
     after all required checks. Wait for the maker to approve that revision.
     Set preview for a mesh projection. Failures include it when available.
@@ -184,6 +197,97 @@ async def check_mesh(
 
 
 Distance = Annotated[float, Field(le=10000, ge=0.001, allow_inf_nan=False)]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def analyze_print_features(
+    ctx: Context, target_id: ID, part_ids: Parts, layer_mm: Distance = 0.2
+) -> dict[str, object]:
+    """Compare six print poses on live Blender meshes before editing or slicing.
+
+    Inspect the affected feature even inside a fused solid. Bounds, anchors, span
+    and possible support access are world mm samples. Compare a practical pose or
+    small change against a split for reliability, cleanup, finish, strength and
+    seams. Prefer fewer parts for similar results. Revisit after shape changes.
+    Use returned fingerprints as sources for authorized make_print_parts.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return {"parts": await service.features(target_id, part_ids, layer_mm)}
+
+
+@mcp.tool()
+async def make_print_parts(
+    ctx: Context,
+    target_id: ID,
+    sources: dict[Part, ID] | None = None,
+    blanks: Annotated[list[Blank], Field(max_length=32)] | None = None,
+    cuts: Annotated[list[Cut], Field(max_length=31)] | None = None,
+    joints: Annotated[list[Joint], Field(max_length=64)] | None = None,
+    collection: Name = "PrintParts",
+    authorized: bool = False,
+) -> dict[str, object]:
+    """Build independent printable pieces and matching joints in a fresh collection.
+
+    For new designs use named blanks. For existing models explain the proposed
+    change first. Only after maker permission pass authorized=true and sources
+    mapping object IDs to live fingerprints. Cuts keep the named volume as a
+    new piece and subtract it from the source copy. Profiles extrude XY outlines
+    from local Z=0, rotate XYZ in degrees, then translate in world mm.
+    Reference input IDs or new names. Joint origin is on the male mating face,
+    axis points into the socket, side spans width toward the hook. Gap per side.
+    Peg diameter=width (glue), keyed seat, slide with a later keeper, or snap
+    with hook projection and optional release port extension. A hidden glued
+    joint is routine on a new design unless intent conflicts. Explain at review.
+    Run check_mesh on all returned piece_ids together, then check_assembly.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return await service.make_parts(
+            target_id,
+            sources or {},
+            [b.model_dump() for b in blanks or []],
+            [c.model_dump() for c in cuts or []],
+            [j.model_dump() for j in joints or []],
+            collection,
+            authorized,
+        )
+
+
+@mcp.tool()
+async def check_assembly(
+    ctx: Context,
+    job_id: ID,
+    base: Part,
+    steps: Annotated[list[Installation], Field(max_length=31)],
+    fixed: Parts | None = None,
+    build_axes: dict[Part, Direction] | None = None,
+    passage: Passage | None = None,
+    layer_mm: Distance = 0.2,
+) -> dict[str, object]:
+    """Check installation order on a mesh job before approval. Start with base.
+
+    List every other part once. Axis points toward its seat from outside, in
+    world coordinates. Later pieces are absent until installed. Include any
+    non-exported fixed obstacles. Give step access or a functional passage
+    (e.g. the dice path) as centerline points and a spherical diameter in mm.
+    Resolve every obstruction or flag it. Review gaps, access, how each piece
+    prints and remaining supports. Sampled snap deflection cannot prove physical
+    fit, strength or retention. Pass chosen signed build_axes or review returned
+    poses. Wait for approval of the latest revision before export_stl. Recheck
+    and obtain fresh approval after changes. Keep required slide tests separate.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return await service.assembly(
+            job_id,
+            base,
+            [s.model_dump() for s in steps],
+            fixed or [],
+            build_axes or {},
+            passage.model_dump() if passage else None,
+            layer_mm,
+        )
 
 
 @mcp.tool()
