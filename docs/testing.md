@@ -4,7 +4,20 @@ For manual testing, give the maker [a prompt and expected result](manual-testing
 
 ## Engineering checks
 
-Use synthetic data and keep test outputs out of source control. The default tests run without a desktop, printer, accounts or user skills. From a locked checkout run the following commands.
+Use synthetic data and keep test outputs local. On a configured Windows machine, use the [engineering runner](../tests/checks.py) from the repo root. It uses Python 3.12, Git and uv. It never starts chats or sends anything to a printer.
+
+| When | Command | What it checks |
+| --- | --- | --- |
+| Before a routine PR | `py -3.12 tests/checks.py smoke` | Locked sync, Ruff, every unit test and offline Blender |
+| On demand | `py -3.12 tests/checks.py full` | Smoke once, clean and blocked scenes, paired workers, Studio bends and the two-plate comparison |
+| Each night | `py -3.12 tests/checks.py nightly` | Full checks on merged code unless that commit already passed |
+| Before release | `py -3.12 tests/checks.py release` | A complete pass for the exact clean commit being released |
+
+### Routine PRs
+
+Run smoke once on the final changes. Aim for **three minutes** with a **five-minute maximum** for the whole wait, including setup, targeted checks and cleanup. The runner shares one five-minute deadline across the smoke steps. Count any separate checks against the same budget. A timeout or skipped required check is incomplete. Fix the cause before claiming a pass.
+
+Set `BLENDER_EXE` in your environment or in the local settings below. Smoke needs neither Lab nor Studio. It runs all of `tests/unit`, including the slicer regressions. Use the individual commands below for diagnosis only. Avoid running them again after a successful smoke run.
 
 ```powershell
 uv sync --locked
@@ -17,9 +30,46 @@ uv run --locked python tests/worker.py $scratch --background
 
 The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The offline Blender suite uses a disposable profile and the same private Windows launcher as the integration checks. It needs no bridge or Studio. It adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
 
+Keep a fast regression for each changed rule. If a check grows slow, look for repeated setup before moving expensive cases to full. Only remove a test when the behavior is obsolete or another test catches the same failure under the same conditions. Record the surviving coverage. A file swap before export and a change between slices protect different decisions even though both invalidate approval.
+
+### Full and nightly checks
+
+Use the [Windows setup](windows.md) for the pinned Lab checkout, Studio and profiles. Save the following as `%LOCALAPPDATA%\model-to-print-mcp\checks\settings.json` outside the repository. Adapt the absolute paths to your machine. The five `plates` paths refer to the [saved comparison](#two-plate-slide-regression). Keep the original timestamps on any local copies. Use a trusted remote because the scheduled account runs code from its `main` branch.
+
+```json
+{
+  "remote": "https://github.com/RJAudas/model-to-print-mcp.git",
+  "uv": "C:/Tools/uv.exe",
+  "BLENDER_EXE": "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe",
+  "BLENDER_LAB_ADDON": "C:/print-demo-local/lab/addon",
+  "BLENDER_LAB_EXE": "C:/print-demo-local/labenv/Scripts/blender-mcp.exe",
+  "MODEL_TO_PRINT_STUDIO": "C:/Program Files/Bambu Studio/bambu-studio.exe",
+  "MODEL_TO_PRINT_PROFILES": "C:/print-demo-local/studio-profiles",
+  "plates": {
+    "project": "C:/print-demo-local/reference/project.3mf",
+    "slices": "C:/print-demo-local/reference/pair",
+    "marks": "C:/print-demo-local/reference/bends.json",
+    "solo_project": "C:/print-demo-local/reference/slider-alone.3mf",
+    "solo_slices": "C:/print-demo-local/reference/solo"
+  }
+}
+```
+
+The uppercase keys can be overridden by environment variables. Omit `uv` if it is on PATH. Full runs need all integration inputs, even if the individual script can run with Studio disabled. The runner checks for Studio launch records and uses disposable profiles and run folders.
+
+Run `.\tests\install_nightly.ps1` once after setup. It installs a copy of the runner for the current Windows user. Repeat after changing the runner. The task runs at 02:00 local time by default. Pass `-At '03:30'` to change the time. It runs while signed in, uses no visible console and requests a catch-up run if missed. Keep the machine available for scheduled checks.
+
+The task reads remote `main` once per night. Several merges share one temporary checkout. A successful result for that commit skips the run. Failed or incomplete checks retry the next night. Full and nightly checks share a lock. To remove the schedule use `Unregister-ScheduledTask -TaskName 'Model to Print - Nightly engineering checks'`.
+
+### Results and releases
+
+Look beside `settings.json` for each mode's latest JSON summary, step logs and the full result in `commits/<commit>.json`. The unit log includes the ten slowest cases. Exit 0 means passed or already verified, 1 means a step failed and 2 means verification was incomplete or release is blocked. Smoke surfaces problems from the last nightly or full run without waiting for a rerun.
+
+**Release only after the local release check and [release UAT](#automated-session-uat) both pass.** The release command checks local evidence and publishes nothing. Missing, failed, incomplete or older results cannot qualify the candidate. Run `full` on the clean candidate to get a fresh result. A full run with local edits is useful for diagnosis but cannot qualify a release. The local command enforces the documented process only.
+
 ## Background integration checks
 
-Use the pinned Lab checkout and resolved test profiles from [Windows setup](windows.md). For unattended work, keep the maker's open Blender instance and live profile out of the test. Set these variables in a separate shell for the test processes. Use a new private run folder outside the repository.
+The full suite runs the following checks. To troubleshoot one independently, keep the maker's open Blender instance and live profile out of the test. Set these variables in a separate shell for the test processes. Use a new private run folder outside the repository.
 
 ```powershell
 $env:BLENDER_EXE = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'

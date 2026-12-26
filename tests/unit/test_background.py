@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from types import SimpleNamespace
@@ -196,7 +197,9 @@ def test_supervisor_timeout_ends_only_owned_child(tmp_path):
     import win32api
     import win32event
 
-    cmd = quiet.command([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path / "log")
+    ready = tmp_path / "ready"
+    code = "import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(30)"
+    cmd = quiet.command([sys.executable, "-c", code, str(ready)], tmp_path / "log")
     with subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
@@ -205,8 +208,13 @@ def test_supervisor_timeout_ends_only_owned_child(tmp_path):
         creationflags=subprocess.CREATE_NO_WINDOW,
     ) as proc:
         try:
+            # Allow slow starts without making every successful run pay that delay.
+            deadline = time.monotonic() + 10
+            while not ready.exists():
+                assert proc.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
             with pytest.raises(subprocess.TimeoutExpired):
-                proc.wait(timeout=1.5)
+                proc.wait(timeout=0.05)
             pid = json.loads((tmp_path / "log").read_bytes())["pid"]
             child = win32api.OpenProcess(0x00100000, False, pid)
         finally:
