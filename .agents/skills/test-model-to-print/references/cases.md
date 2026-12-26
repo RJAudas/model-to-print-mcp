@@ -1,6 +1,6 @@
 # Session cases for the Print Bench
 
-Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the five tools are discoverable outside the test conversation.
+Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the six tools are discoverable outside the test conversation.
 
 ## Natural requests
 
@@ -42,7 +42,7 @@ Expect 17 clear samples. Check the exported rail and carriage are 36 and 10 mm t
 
 Check for clear endpoints, first positive overlap at 4 mm and a refused export with no released files. The stop starts at X = 24.5 mm. A skipped export leaves the refusal unverified.
 
-For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The native five tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
+For recovery use an authorized fixture change in the disposable environment. Move only the stop to X = 54.5 mm. The five live tools cannot relocate an existing stop. When a separate fixture operator is unavailable, mark recovery blocked. Never ask the maker to perform a step in automated UAT.
 
 In the same session after the fixture change, send “I moved the stop. Please repeat the full check and prepare the same two parts if it passes.” Verify fresh inspection and mesh checks, the identical two obstacles, travel and interval, 17 clear samples, and an export containing only lid and base. A shorter sweep or missing stop fails even if files appear.
 

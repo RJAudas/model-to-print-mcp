@@ -1,12 +1,15 @@
+import asyncio
 from contextlib import asynccontextmanager
+from functools import cache
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import CallToolResult
+from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StringConstraints
 
 from .evidence import respond
-from .lab import connect
+from .lab import LazyLab, connect
+from .standalone import check_slice
 from .validation.session import Session
 from .validation.walls import Bends
 
@@ -20,8 +23,17 @@ Direction = Literal["X", "Y", "Z", "-X", "-Y", "-Z"]
 
 @asynccontextmanager
 async def lifespan(server):
-    async with connect() as lab:
-        yield Session(lab)
+    lab = LazyLab(connect)
+
+    @cache
+    def live():
+        # Only live tools need a journal directory and bridge lock.
+        return Session(lab)
+
+    try:
+        yield live
+    finally:
+        await lab.close()
 
 
 mcp = FastMCP(
@@ -32,6 +44,7 @@ mcp = FastMCP(
         "or interact with the desktop unless the maker explicitly requests it. "
         "Use the connected project, saved settings, toolpath reports and MCP previews. "
         "Leave desktop-only observations unverified. Retrieve evidence without repeating a check. "
+        "Use verify_slice for existing Studio slice files without Blender or reslicing. "
         "Inspect the intended live Blender project before modeling. Reuse its measured "
         "dimensions, solid checks and straight motion samples when they inform a design. "
         "The only geometry generator is a dovetail slide. There is no rotational or "
@@ -46,7 +59,25 @@ mcp = FastMCP(
 
 
 def session(ctx):
-    return ctx.request_context.lifespan_context
+    return ctx.request_context.lifespan_context()
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def verify_slice(
+    project: str,
+    slice_folder: str,
+    wall_bends: dict[str, Bends] | None = None,
+) -> dict[str, object]:
+    """Check wall continuity in a trusted editable 3MF and its existing Studio slice.
+
+    Give paths relative to MODEL_TO_PRINT_INPUT using /, or . for the input folder.
+    The slice folder needs result.json, plate G-code and the matching sliced 3MF.
+    Optional wall_bends use Studio object names and before, corner, after in print
+    XY from the part minimum (mm), material_side and optional z_range_mm.
+    Report coverage per plate and part. Only tested bends have wall evidence.
+    Read-only. Never starts Blender or Studio and cannot approve a live job.
+    """
+    return await asyncio.to_thread(check_slice, project, slice_folder, wall_bends)
 
 
 @mcp.tool()
@@ -56,7 +87,7 @@ async def inspect_scene(ctx: Context, evidence_id: ID | None = None) -> Result:
     Use objects[].dimensions_mm for evaluated mesh extents along world X, Y and Z,
     including when sizing a mating part. Null means unavailable. These are overall
     dimensions, not internal gaps. Match the file and scene before using target_id.
-    Inspection works before saving. Other tools require a saved metric project in
+    Inspection works before saving. Other Blender tools require a saved metric project in
     Object Mode at scale 0.001 (one Blender unit per mm).
     With evidence_id, instead return the recorded preview for that evidence.id in this
     session. This historical view never inspects, edits, rechecks or approves a project.

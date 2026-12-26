@@ -5,6 +5,7 @@ import os
 import shutil
 import struct
 import subprocess
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from wall_case import companion, gcode, project
 
+from model_to_print_mcp import server
 from model_to_print_mcp.lab import program, unpack, validate_schema
 from model_to_print_mcp.process import SETTINGS
 from model_to_print_mcp.server import mcp
@@ -44,6 +46,7 @@ def test_tool_inventory_and_packaging():
         "sample_linear_motion",
         "export_stl",
         "create_dovetail_slide",
+        "verify_slice",
     }
     for t in tools:
         assert "code" not in t.inputSchema["properties"]
@@ -189,6 +192,71 @@ def sample(s, key, fixed=("2", "3"), distance=2):
     return run(
         s.sample(key, moving="1", fixed=list(fixed), axis="X", travel_mm=distance, step_mm=1)
     )
+
+
+def test_one_lazy_bridge_and_motion_job_across_file_checks(service, tmp_path, monkeypatch):
+    owners = []
+
+    @asynccontextmanager
+    async def pinned():
+        owners.append(asyncio.current_task())
+        try:
+            yield service.lab
+        finally:
+            owners.append(asyncio.current_task())
+
+    monkeypatch.setattr(server, "connect", pinned)
+    monkeypatch.delenv("MODEL_TO_PRINT_INPUT", raising=False)
+    project(tmp_path, plates=2)
+
+    async def exercise():
+        async with server.lifespan(mcp) as live:
+            ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=live))
+            with pytest.raises(ValueError, match="MODEL_TO_PRINT_INPUT"):
+                await server.verify_slice("part.3mf", ".")
+            assert not owners
+            await asyncio.create_task(server.inspect_scene(ctx))
+            checked = await asyncio.create_task(server.check_mesh(ctx, "test", ["1", "2"], True))
+            key = checked.structuredContent["job_id"]
+            result = await server.sample_linear_motion(ctx, key, "1", ["2", "3"], travel_mm=2)
+            assert result.structuredContent["first_blocked_mm"] == 1
+            monkeypatch.setenv("MODEL_TO_PRINT_INPUT", str(tmp_path))
+            before = service.lab.calls.copy()
+            assert len((await server.verify_slice("part.3mf", "."))["wall_bends"]) == 2
+            assert before == service.lab.calls
+            with pytest.raises(ValueError, match="motion check"):
+                await server.export_stl(ctx, key, "forbidden")
+            assert len(owners) == 1 and "stage" not in service.lab.calls
+        assert len(owners) == 2 and owners[0] is owners[1] and owners[0].done()
+
+    run(exercise())
+
+
+def test_failed_lab_start_does_not_stop_file_checks_or_next_inspection(service, tmp_path, monkeypatch):
+    starts = []
+
+    @asynccontextmanager
+    async def flaky():
+        starts.append(asyncio.current_task())
+        if len(starts) == 1:
+            raise RuntimeError("private diagnostic")
+        yield service.lab
+
+    project(tmp_path)
+    monkeypatch.setenv("MODEL_TO_PRINT_INPUT", str(tmp_path))
+    monkeypatch.setattr(server, "connect", flaky)
+
+    async def exercise():
+        async with server.lifespan(mcp) as live:
+            with pytest.raises(RuntimeError, match="Lab unavailable") as error:
+                await live().inspect()
+            assert "private diagnostic" not in str(error.value)
+            assert (await server.verify_slice("part.3mf", "."))["wall_bends"]
+            assert len(starts) == 1
+            assert (await live().inspect())["target_id"] == "test"
+            assert len(starts) == 2
+
+    run(exercise())
 
 
 def test_approval_tracks_latest_sweep_including_nonexported_stop(service, tmp_path):

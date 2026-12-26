@@ -72,6 +72,53 @@ class Lab:
         return result
 
 
+class LazyLab:
+    """Share one bridge across the serialized requests of a live Session."""
+
+    def __init__(self, factory):
+        self.factory = factory
+        self.task = None
+        self.connection = None
+        self.failure = None
+        self.ready = asyncio.Event()
+        self.stop = asyncio.Event()
+
+    async def serve(self):
+        # The stdio and ClientSession cancel scopes must exit in the same
+        # task that entered them. MCP requests each run in a different task.
+        try:
+            async with self.factory() as connection:
+                self.connection = connection
+                self.ready.set()
+                await self.stop.wait()
+        except Exception as exc:
+            if self.stop.is_set():
+                raise
+            # Keep startup and transport failures local to the live tools.
+            self.failure = exc
+        finally:
+            self.connection = None
+            self.ready.set()
+
+    async def call(self, action, **payload):
+        if self.task is None or (self.task.done() and action == "inspect"):
+            self.failure = None
+            self.ready.clear()
+            self.task = asyncio.create_task(self.serve())
+        await self.ready.wait()
+        if self.connection is None:
+            raise ConnectionError(
+                "Blender Lab unavailable. Check BLENDER_LAB_EXE, the pinned Lab version, "
+                "BLENDER_MCP_PORT and the Blender add-on."
+            ) from self.failure
+        return await self.connection.call(action, **payload)
+
+    async def close(self):
+        if self.task is not None:
+            self.stop.set()
+            await self.task
+
+
 @asynccontextmanager
 async def connect():
     exe = Path(os.environ["BLENDER_LAB_EXE"])

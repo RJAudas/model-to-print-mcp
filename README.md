@@ -44,6 +44,7 @@ The request supplied the clearance. The next challenge is helping an agent choos
 
 | Tool | What it contributes |
 | --- | --- |
+| [`verify_slice`](docs/tools.md#verify-an-existing-slice) | Checks an existing editable 3MF and matching Studio slice folder for continuous walls without opening Blender or slicing again. |
 | `inspect_scene` | Identifies the live file, scene, units, selection and object IDs. Returns evaluated mesh dimensions along world axes in millimeters for metric scenes. |
 | `create_dovetail_slide` | Saves a recovery copy and creates a matching rail and carriage with adjustable lengths and a horizontal gap per side. |
 | `check_mesh` | Checks evaluated solids and issues a job for the parts that passed together. |
@@ -65,7 +66,7 @@ The server has no automatic mesh repair, screw-motion test or physical strength 
 ## Try the local demo
 
 1. Read the [security limits](SECURITY.md) before starting the local bridge. Follow [Windows setup](docs/windows.md) to install Model to Print and the matching Blender Lab server and add-on. See [compatibility](NOTICE.md) and the [upgrade guide](docs/windows.md#updating-an-existing-installation).
-2. Use the standard server for everyday modeling. Confirm the bridge is connected to the intended Blender instance. Inspection works before saving. The other tools require a saved metric project in Object Mode with scale 0.001, one millimeter per Blender unit.
+2. Use the standard server for everyday modeling. Confirm the bridge is connected to the intended Blender instance. Inspection works before saving. The other Blender tools require a saved metric project in Object Mode with scale 0.001, one millimeter per Blender unit.
 3. Try the [maker-led prompts](docs/manual-testing.md) or the [controlled examples](examples/README.md). In the clear slide example, 17 positions pass and two STLs are released. In the blocked example, both endpoints clear but the first overlap occurs at 4 mm. The blocked job must release no files.
 
 ## How we judge progress
