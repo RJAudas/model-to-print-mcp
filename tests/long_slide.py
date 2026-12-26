@@ -92,7 +92,7 @@ async def collect(worker, profiles, process):
             result = await call("export_stl", job_id=motion["job_id"], folder=name)
             stages = sorted(p.name for p in set(attempts.glob("*")) - before)
             print(name, stages, result.get("error", "released"), flush=True)
-            store(root / f"{name}.json", dict(result=result, stages=stages, settings=settings))
+            store(root / f"{name}.json", {"result": result, "stages": stages, "settings": settings})
             return result
 
         target = (await call("inspect_scene"))["target_id"]
@@ -246,7 +246,7 @@ def audit_trial(root, name, poses):
         if passed:
             check(all(v == ["verified", "verified"] for v in first.values()), "Failed first layer.")
         by_role = {roles[k]: v for k, v in first.items()}
-        rows.append(dict(stage=stage, settings=expected, first=by_role, failure=failure))
+        rows.append({"stage": stage, "settings": expected, "first": by_role, "failure": failure})
         print(name, stage, by_role)
     return rows
 
