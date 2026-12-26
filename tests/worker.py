@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from model_to_print_mcp.quiet import command
+from model_to_print_mcp.watch import Watch
 
 HERE = Path(__file__).resolve().parent
 TOOLS = [
@@ -95,10 +96,28 @@ def blender(root):
 
 
 def offline(root):
-    with blender(root) as (base, opts):
-        args = [*base, "--offline-mode", "--python", str(HERE / "background.py")]
-        subprocess.run(command(args, root / "launch.jsonl"), **opts, check=True, timeout=120)
-    sys.stdout.buffer.write((root / "host.log").read_bytes())
+    view = root / "preview"
+    try:
+        with blender(root) as (base, opts), blender(view) as (other, isolated):
+            viewer = [*other, "--offline-mode", "--python", str(HERE / "watch_preview.py")]
+            args = [*base, "--offline-mode", "--python", str(HERE / "background.py")]
+            with subprocess.Popen(command(viewer, view / "launch.jsonl"), **isolated) as proc:
+                try:
+                    setup = Watch(view, proc).instructions()["custom_script_setup"]
+                    (view / "setup.py").write_text(setup, encoding="utf8")
+                    opts["env"]["MTP_TEST_WATCH"] = str(view)
+                    subprocess.run(
+                        command(args, root / "launch.jsonl"), **opts, check=True, timeout=120
+                    )
+                    if proc.wait(timeout=30):
+                        raise RuntimeError("Background preview check failed.")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+    finally:
+        for log in (root / "host.log", view / "host.log"):
+            if log.exists():
+                sys.stdout.buffer.write(log.read_bytes())
 
 
 class Worker:

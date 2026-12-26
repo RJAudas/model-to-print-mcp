@@ -11,6 +11,8 @@ tool_timeout_sec = 240
 # For prepare_stl, keep input, output, private state, Studio and profiles. Omit both Blender keys.
 MODEL_TO_PRINT_INPUT = 'C:\demo\trusted-slices'
 BLENDER_LAB_EXE = 'C:\demo\labenv\Scripts\blender-mcp.exe'
+# Optional for an explicitly requested interactive build preview.
+BLENDER_EXE = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
 BLENDER_MCP_PORT = '49876'
 MODEL_TO_PRINT_OUTPUT = 'C:\demo\exports'
 MODEL_TO_PRINT_STATE = 'C:\demo\private-state'

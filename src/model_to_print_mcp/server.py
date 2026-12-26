@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field, StringConstraints
+from pydantic import Field, StrictBool, StringConstraints
 
 from . import plates
 from .evidence import respond
@@ -46,6 +46,9 @@ mcp = FastMCP(
         "Verify in the background. Do not use Computer Use, open or focus windows, "
         "or interact with the desktop unless the maker explicitly requests it. "
         "Use the connected project, saved settings, toolpath reports and MCP previews. "
+        "Only when asked to watch a build, use inspect_scene(watch=true) on the intended "
+        "target before modeling. For custom Blender scripts use its watch.custom_script_setup "
+        "and call milestone after each meaningful stage within the script. "
         "Leave desktop-only observations unverified. Retrieve evidence without repeating a check. "
         "Use verify_slice for existing Studio slice files without Blender or reslicing. "
         "Use prepare_stl for a standalone STL, never to bypass a refused live export. "
@@ -124,6 +127,7 @@ async def inspect_scene(
     scene: str | None = None,
     pid: int | None = None,
     new_design_from: ID | None = None,
+    watch: StrictBool = False,
 ) -> Result:
     """Inspect the Blender file, scene, units, selection and object IDs.
 
@@ -143,14 +147,22 @@ async def inspect_scene(
     Object Mode at scale 0.001 (one Blender unit per mm).
     With evidence_id, instead return the recorded preview for that evidence.id in this
     session. This historical view never inspects, edits, rechecks or approves a project.
+
+    Only on an explicit request to watch modeling, set watch=true to open or reuse
+    an independent interactive Blender preview for this session. Do this before
+    building, after choosing the project. Requires BLENDER_EXE. Slides publish
+    automatically. For custom builds follow watch.custom_script_setup and watch.usage.
+    Pause and Resume work in the preview. For still pictures use preview on checks.
     """
     service = session(ctx)
     async with service.serial():
         if evidence_id is not None:
+            if watch:
+                raise ValueError("Watch requires a live inspection, not historical evidence.")
             return service.evidence.find(evidence_id)
         return respond(
             await service.inspect(
-                project=project, scene=scene, pid=pid, new_design_from=new_design_from
+                project=project, scene=scene, pid=pid, new_design_from=new_design_from, watch=watch
             )
         )
 

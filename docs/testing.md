@@ -28,7 +28,9 @@ $scratch = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 uv run --locked python tests/worker.py $scratch --background
 ```
 
-The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The offline Blender suite uses a disposable profile and the same private Windows launcher as the integration checks. It needs no bridge or Studio. It adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
+The unit suite checks server identity, the public inventory, response validation, work limits, error recovery, motion requirements across the rename, output paths, file verification and a second-file failure. The offline Blender suite uses disposable profiles and the same private Windows launcher as the integration checks. It needs no bridge or Studio. It adds real modifiers, a missing face, a changed parent, selection and scene changes, the generator, boundary contacts, mesh cleanup, binary STL readback and an independent open box with a moving lid.
+
+The [build preview regression](../tests/watch_preview.py) runs a second offline Blender process. It checks milestone ordering, editable copies, Save, Resume with and without a newer stage, and fit checks in the original process. Actual window behavior, header controls and visible framing remain maker observations.
 
 Keep a fast regression for each changed rule. If a check grows slow, look for repeated setup before moving expensive cases to full. Only remove a test when the behavior is obsolete or another test catches the same failure under the same conditions. Record the surviving coverage. A file swap before export and a change between slices protect different decisions even though both invalidate approval.
 

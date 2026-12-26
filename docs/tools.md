@@ -33,6 +33,32 @@ Read each `wall_bends` entry by plate and part. Counts cover detected and reques
 
 All distances are millimeters. Use a saved file, a metric scene with scale length 0.001, Object Mode and local, editable mesh objects. The protocol uses string IDs. Inspect again after changing the file, scene, view layer or Blender instance.
 
+## Watch a build in Blender
+
+Only start a window when the maker asks to watch modeling. Configure `BLENDER_EXE` with the absolute path to trusted Blender and use a private local `MODEL_TO_PRINT_STATE` directory. Ordinary builds stay in the background. For a still image of a check, use [the recorded preview](#inspect-the-original-check).
+
+Call `inspect_scene(watch=true)` on the intended target before building. This starts one offline viewer or reuses the session's existing viewer. Later inspections of that target keep following. The preview has no Lab listener. Closing it stops watching. Request it again to start a new window.
+
+- **Built-in slides.** Call `create_dovetail_slide` as usual. It publishes the rail and then the assembled slide within the same call. Check `milestones` for stage numbers or preview errors.
+- **Custom Blender scripts.** Include the returned `watch.custom_script_setup` once in the script running inside Blender. It binds a small publisher to this build. For a standalone script without a connected project, run `python -m model_to_print_mcp.watch` once from the installed environment with the same settings. Use its `custom_script_setup` instead. The caller runs the modeling script through its existing trusted workflow.
+
+For example, in a chest script with the maker's chosen geometry functions, publish stages as the shapes become useful to inspect.
+
+```python
+make_shell()
+milestone("Shell")
+fit_lid_and_pin()
+milestone("Lid and pin")
+finish_lock()
+milestone("Lock")
+add_decoration()
+milestone("Finished chest")
+```
+
+Use one writer per build. Each call saves a full `.blend` copy and returns its stage and label, or an error to report. Large scenes can take longer to save and reload. The viewer reads completed milestones in order. The builder never waits for inspection. A preview error alone is no reason to repeat a design edit.
+
+Choose **Pause** in the 3D Viewport header before experimenting. **Resume** reloads a fresh copy of the latest stage, skips any missed stages, keeps the viewpoint and follows further updates. Even an ordinary Save writes only to the inspection file. The agent's model, checks and review state stay separate. Keep the private `watch` folder protected like the original project. Remove the build's folder after both the viewer and builder have finished.
+
 ## Inspect and generate
 
 Verification runs in the background. Use Computer Use or open windows only for an explicit maker request. Keep the connected live project for ordinary requests. Test workers use their own background instances. A busy live Blender operation can still occupy that instance briefly.

@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from .. import watch as preview_window
 from ..evidence import History, current
 from ..fit import measure as measure_fit
 from ..fit import plan as plan_probes
@@ -49,6 +50,8 @@ class Session:
         self.lab = lab
         self.gate = asyncio.Lock()
         self.scene = None
+        self.viewer = None
+        self.watched_target = None
         self.jobs = {}
         self.evidence = History()
         # A recheck can replace a job, but cannot drop a requested review.
@@ -85,7 +88,7 @@ class Session:
         if self.leased:
             await self.request("validate")
 
-    async def inspect(self, **selectors):
+    async def inspect(self, *, watch=False, **selectors):
         result = await self.request("inspect", **selectors)
         required = {
             "pid",
@@ -108,6 +111,23 @@ class Session:
             self.jobs.clear()
         self.leased = result.pop("_leased", False)
         self.scene = result
+        if self.viewer and not self.viewer.alive():
+            self.viewer = None
+        if self.viewer and self.watched_target != result["target_id"]:
+            # A new independent design can replace an unsaved startup scene.
+            # Reuse its empty viewer, never mix already published designs.
+            if (
+                selectors.get("new_design_from") == self.watched_target
+                and not (self.viewer.folder / "milestones.json").exists()
+            ):
+                self.watched_target = result["target_id"]
+            else:
+                self.viewer = None
+        if watch and self.viewer is None:
+            self.viewer = await asyncio.to_thread(preview_window.start, self.state)
+            self.watched_target = result["target_id"]
+        if self.viewer:
+            return dict(result, watch=self.viewer.instructions())
         return result
 
     def target(self, target_id):
@@ -157,6 +177,8 @@ class Session:
 
     async def create(self, target_id, **params):
         self.target(target_id)
+        if self.viewer and self.viewer.alive() and self.watched_target == target_id:
+            params["watch_folder"] = str(self.viewer.folder)
         recovery = self.state / "recovery"
         recovery.mkdir(exist_ok=True)
         result = await self.request("create", recovery=str(recovery), **params)

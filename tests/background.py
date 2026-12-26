@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -149,6 +150,7 @@ def slide(target, temp):
         "recovery": temp,
     }
     r = run("create", **args)
+    assert "milestones" not in r
     assert (Path(temp) / r["recovery"]).exists()
     assert Path(bpy.data.filepath).name == "fixture.blend"
     rejects("create", **args)
@@ -309,6 +311,10 @@ def main():
         slide(target, temp)
         lid(target)
         switch_project(target, temp)
+        if folder := os.environ.get("MTP_TEST_WATCH"):
+            from watch_preview import build
+
+            build(Path(folder), cube, run, sweep)
 
 
 if __name__ == "__main__":
