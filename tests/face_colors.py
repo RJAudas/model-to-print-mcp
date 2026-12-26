@@ -45,6 +45,7 @@ def build(root):
         face.material_index = 2
     key = core.object_id(obj)
     art, trim = (obj.data.polygons[i] for i in (8, 16))
+    previous_args = None
     for name, slots in (("cover", (3, 0)), ("swap", (0, 3))):
         art.material_index, trim.material_index = slots
         bpy.context.view_layer.update()
@@ -54,20 +55,20 @@ def build(root):
         directory = root / name
         directory.mkdir()
         if name == "swap":
-            assert prior["fingerprint"] == part["fingerprint"]
+            assert previous_args["expected"][key] == part["fingerprint"]
             try:
-                core.stage(**args, directory=directory)
+                core.stage(**previous_args, directory=directory)
             except ValueError as exc:
                 assert "Face materials changed" in str(exc)
             else:
                 raise AssertionError("Stale paint accepted")
-        prior = part
-        args = dict(
-            ids=[key],
-            expected={key: part["fingerprint"]},
-            material_fingerprint=part["material_fingerprint"],
-        )
+        args = {
+            "ids": [key],
+            "expected": {key: part["fingerprint"]},
+            "material_fingerprint": part["material_fingerprint"],
+        }
         stage = core.stage(**args, directory=directory)
+        previous_args = args
         (directory / "case.json").write_text(json.dumps([report, stage]), encoding="utf8")
 
 
@@ -82,17 +83,17 @@ class Cover:
     async def call(self, action, **kw):
         part = self.report["parts"][self.key]
         if action == "inspect":
-            return dict(
-                pid=1,
-                scene="Cover",
-                file="cover.blend",
-                target_id="a" * 32,
-                scene_key="b" * 32,
-                blender="fixture",
-                scale=0.001,
-                objects=[part],
-                count=1,
-            )
+            return {
+                "pid": 1,
+                "scene": "Cover",
+                "file": "cover.blend",
+                "target_id": "a" * 32,
+                "scene_key": "b" * 32,
+                "blender": "fixture",
+                "scale": 0.001,
+                "objects": [part],
+                "count": 1,
+            }
         if action == "check":
             return self.report
         assert action == "stage" and kw["material_fingerprint"] == part["material_fingerprint"]
@@ -153,17 +154,21 @@ def top_surface(archive, expected):
     return samples
 
 
-async def exercise(root):
+def stage_covers(root):
     from worker import blender
 
     from model_to_print_mcp.quiet import command
-    from model_to_print_mcp.validation.session import Session
 
     root.mkdir()
     host = root / "blender"
     with blender(host) as (base, opts):
         argv = [*base, "--offline-mode", "--python", str(Path(__file__).resolve()), "--", str(root)]
         subprocess.run(command(argv, host / "launch.jsonl"), check=True, timeout=40, **opts)
+
+
+async def exercise(root):
+    from model_to_print_mcp.validation.session import Session
+
     os.environ.update(
         MODEL_TO_PRINT_OUTPUT=str(root / "out"), MODEL_TO_PRINT_STATE=str(root / "state")
     )
@@ -186,7 +191,7 @@ async def exercise(root):
         gap = report["prime_tower"]["clearance_mm"]
         assert gap > 0 and report["layers"] == 8
 
-        def expected(x):
+        def expected(x, art=art, trim=trim):
             return art if 6 < x < 16 else trim if 30 < x < 40 else 0
 
         with ZipFile(root / "out" / project["path"]) as z:
@@ -208,4 +213,5 @@ if __name__ == "__main__":
     if "--" in sys.argv:
         build(folder)
     else:
+        stage_covers(folder)
         asyncio.run(exercise(folder))

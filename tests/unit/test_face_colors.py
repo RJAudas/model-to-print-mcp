@@ -115,9 +115,9 @@ def test_reopened_paint_by_triangle_and_actual_use(tmp_path, fault):
         v.set("x", str(float(v.get("x")) - 5))
     item = model.find("{*}build/{*}item")
     item.set("transform", "0 1 0 -1 0 0 0 0 1 128 128 0")
-    settings = dict(filament_settings_id=["PLA"] * 3, filament_colour=paint.palette)
-    plate = dict(filament_ids=[0, 1, 2], filament_colors=paint.palette)
-    usage = [dict(id=i, main_used_g=1.2) for i in range(1, 4)]
+    settings = {"filament_settings_id": ["PLA"] * 3, "filament_colour": paint.palette}
+    plate = {"filament_ids": [0, 1, 2], "filament_colors": paint.palette}
+    usage = [{"id": i, "main_used_g": 1.2} for i in range(1, 4)]
     if fault == "swapped":
         faces[0].set("paint_color", "8")
         faces[2].set("paint_color", "0C")
@@ -137,7 +137,7 @@ def test_reopened_paint_by_triangle_and_actual_use(tmp_path, fault):
         z.writestr(SETTINGS, json.dumps(settings))
         z.writestr("Metadata/plate_1.json", json.dumps(plate))
         z.writestr(MODEL, ET.tostring(model))
-        reports = [dict(id=1, filaments=usage)]
+        reports = [{"id": 1, "filaments": usage}]
         if fault:
             with pytest.raises(ValueError):
                 paint.check(z, {"name": "PLA"}, reports)
@@ -151,22 +151,25 @@ class Book:
 
     async def call(self, action, **kwargs):
         if action == "inspect":
-            return dict(
-                pid=1,
-                target_id="book",
-                scene_key="b" * 32,
-                file="book.blend",
-                scene="Cover",
-                objects=[PART],
-                count=1,
-                scale=0.001,
-                blender="test",
-            )
+            return {
+                "pid": 1,
+                "target_id": "book",
+                "scene_key": "b" * 32,
+                "file": "book.blend",
+                "scene": "Cover",
+                "objects": [PART],
+                "count": 1,
+                "scale": 0.001,
+                "blender": "test",
+            }
         if action == "check":
-            return dict(passed=True, parts={"1": PART | {"material_fingerprint": self.fingerprint}})
+            return {
+                "passed": True,
+                "parts": {"1": PART | {"material_fingerprint": self.fingerprint}},
+            }
         assert action == "stage" and kwargs["material_fingerprint"] == "checked"
         write_stl(Path(kwargs["directory"]) / "part-1.stl")
-        return dict(files=[dict(id="1", name="Book", face_slots=SLOTS)])
+        return {"files": [{"id": "1", "name": "Book", "face_slots": SLOTS}]}
 
 
 @pytest.mark.parametrize("change", ["draft", "reopen", "retry", "release", "unconfigured"])

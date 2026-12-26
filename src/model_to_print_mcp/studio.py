@@ -401,7 +401,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
     }
     if paint:
         result["face_colors"] = [
-            dict(material_slot=c.material_slot, filament_slot=i, color=c.color.upper())
+            {"material_slot": c.material_slot, "filament_slot": i, "color": c.color.upper()}
             for i, c in enumerate(paint.colors, 1)
         ]
     if color_plates or paint:
