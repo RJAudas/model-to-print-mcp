@@ -15,6 +15,8 @@ Use structured results first. For a requested view set `preview=true` on the rel
 
 For a manual test request, give the maker an editable, everyday prompt and a separate expected result. Keep setup outside the prompt. Let the maker open the chat, type the request and judge the outcome. Automated session UAT belongs in the development workflow. Treat an ordinary modeling request as work to perform, even when it resembles a test case.
 
+After establishing the target and before drawing new geometry, use the host's skill reader for the relevant lessons. Use [Fit v1](references/fit-datums.md) to locate mating faces, [Root v1](references/load-root.md) to shape a loaded joint and [Bend v1](references/bend-walls.md) to leave room for continuous walls. In the design summary, name the lesson and version, explain which constraint led you to adopt or change its starting choice, and give the next check. Keep example dimensions and process assumptions separate from the maker's requirements.
+
 ## Establish the target
 
 For live Blender work, call `inspect_scene` first. Match the connected file, scene, objects and selection to the request. A valid target can still be the wrong project. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
