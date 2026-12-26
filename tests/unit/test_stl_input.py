@@ -18,13 +18,13 @@ from model_to_print_mcp.validation.bed import facets
 from model_to_print_mcp.validation.mesh import measure, millimeters
 from model_to_print_mcp.validation.walls import InterruptedWall
 
-REQUEST = dict(
-    source="Part A.STL",
-    units="in",
-    expected_dimensions_mm=[76.2, 101.6, 50.8],
-    load_axes=["X", "Y"],
-    folder="test",
-)
+REQUEST = {
+    "source": "Part A.STL",
+    "units": "in",
+    "expected_dimensions_mm": [76.2, 101.6, 50.8],
+    "load_axes": ["X", "Y"],
+    "folder": "test",
+}
 
 
 @pytest.fixture
@@ -55,15 +55,15 @@ def picture(batch, folder, records, parts, marks, *, before_slice):
     with ZipFile(editable, "x") as archive:
         archive.writestr("3D/3dmodel.model", "<model><build><item/></build></model>")
     sliced.write_bytes(b"synthetic slice")
-    report = dict(part="part-1.stl", status="no_bends_detected", requested_bends=0)
+    report = {"part": "part-1.stl", "status": "no_bends_detected", "requested_bends": 0}
     records[0]["orientation"]["wall_continuity"] = report
-    return dict(
-        status="sliced",
-        path=f"{folder}/{editable.name}",
-        slice_path=f"{folder}/{sliced.name}",
-        sha256={p.name: handoff.digest(p) for p in (editable, sliced)},
-        wall_bends=[report],
-    )
+    return {
+        "status": "sliced",
+        "path": f"{folder}/{editable.name}",
+        "slice_path": f"{folder}/{sliced.name}",
+        "sha256": {p.name: handoff.digest(p) for p in (editable, sliced)},
+        "wall_bends": [report],
+    }
 
 
 @pytest.mark.parametrize("encoding", ["binary", "ascii"])
@@ -73,7 +73,7 @@ def test_scale_and_pose_preserve_source(source, tmp_path, monkeypatch, encoding)
         lines = ["solid part"]
         for tri in facets(data):
             lines.extend(["facet normal 0 0 0", "outer loop"])
-            lines.extend("vertex %g %g %g" % point for point in tri)
+            lines.extend("vertex {:g} {:g} {:g}".format(*point) for point in tri)
             lines.extend(["endloop", "endfacet"])
         source.write_text("\n".join([*lines, "endsolid part"]))
     else:
@@ -251,7 +251,7 @@ def test_no_partial_batch(source, tmp_path, monkeypatch, fault, reason):
 
 def test_studio_rejection_withholds_print_copy(source, tmp_path, monkeypatch):
     for kind in ("machine", "process", "filament"):
-        profile = dict(type=kind, name=kind, layer_height="0.2")
+        profile = {"type": kind, "name": kind, "layer_height": "0.2"}
         (tmp_path / f"{kind}.json").write_text(json.dumps(profile))
     exe = tmp_path / "studio.exe"
     exe.touch()

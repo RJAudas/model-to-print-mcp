@@ -103,7 +103,7 @@ async def exercise(root):
     params = StdioServerParameters(command=args[0], args=args[1:], env=env)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
-        request = dict(units="mm", expected_dimensions_mm=[4, 16, 12], load_axes=["Y"])
+        request = {"units": "mm", "expected_dimensions_mm": [4, 16, 12], "load_axes": ["Y"]}
         ok = await client.call_tool(
             "prepare_stl", dict(request, source="Angle.stl", folder="angle", wall_bends=[MARK])
         )
