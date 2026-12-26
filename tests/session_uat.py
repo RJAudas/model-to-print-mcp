@@ -23,6 +23,7 @@ from model_to_print_mcp.quiet import command
 
 REPO = HERE.parent
 SKILL = REPO / "skills/model-to-print/SKILL.md"
+LESSONS = ("fit-datums.md", "load-root.md", "bend-walls.md")
 CASES = REPO / ".agents/skills/test-model-to-print/references/cases.md"
 
 
@@ -100,7 +101,15 @@ class Client:
             directory = self.worker.root / "skills"
             path = directory / "model-to-print/SKILL.md"
             path.parent.mkdir(parents=True)
+            references = path.parent / "references"
+            references.mkdir()
             shutil.copyfile(SKILL, path)
+            # Stage only the maker's lessons. Keep the audit record outside the skill root.
+            hashes = {}
+            for name in LESSONS:
+                shutil.copyfile(SKILL.parent / "references" / name, references / name)
+                hashes[name] = digest(references / name)
+            store(self.worker.root / "lesson-hashes.json", hashes)
             roots.append(str(directory))
         self.request("skills/extraRoots/set", extraRoots=roots)
         data = self.request("skills/list", cwds=[str(self.project)], forceReload=True)
