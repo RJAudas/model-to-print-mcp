@@ -14,6 +14,7 @@ from .lab import LazyLab, connect
 from .parts import Blank, Cut, Installation, Joint, Passage
 from .standalone import check_slice
 from .stl_input import prepare
+from .validation.motion_settings import MotionSettings
 from .validation.session import Session
 from .validation.walls import Bends
 
@@ -84,17 +85,22 @@ async def verify_slice(
     project: str,
     slice_folder: str,
     wall_bends: dict[str, Bends] | None = None,
+    motion_settings: MotionSettings | None = None,
 ) -> dict[str, object]:
-    """Check wall continuity in a trusted editable 3MF and its existing Studio slice.
+    """Check walls and optional motion settings in an editable 3MF and existing Studio slice.
 
     Give paths relative to MODEL_TO_PRINT_INPUT using /, or . for the input folder.
     The slice folder needs result.json, plate G-code and the matching sliced 3MF.
     Optional wall_bends use Studio object names and before, corner, after in print
     XY from the part minimum (mm), material_side and optional z_range_mm.
     Report coverage per plate and part. Only tested bends have wall evidence.
+    Optional motion_settings rows give plate number, part (Studio name), setting
+    (outer_wall_speed, outer_wall_acceleration or their inner_wall equivalents)
+    and requested value in mm/s or mm/s². Compare saved values with commands on
+    labeled wall extrusions after layer one. Report differences and unknowns.
     Read-only. Never starts Blender or Studio and cannot approve a live job.
     """
-    return await asyncio.to_thread(check_slice, project, slice_folder, wall_bends)
+    return await asyncio.to_thread(check_slice, project, slice_folder, wall_bends, motion_settings)
 
 
 Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]

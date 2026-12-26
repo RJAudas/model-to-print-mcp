@@ -7,6 +7,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+from .validation.motion_settings import compare_motion
 from .validation.walls import verify_walls
 
 
@@ -63,7 +64,7 @@ def relative(root, value, *, directory):
     return path
 
 
-def check_slice(project, slice_folder, wall_bends=None):
+def check_slice(project, slice_folder, wall_bends=None, motion_settings=None):
     root = input_root()
     try:
         source = relative(root, project, directory=False)
@@ -80,6 +81,9 @@ def check_slice(project, slice_folder, wall_bends=None):
             if any(name.lower().endswith((".gcode", ".bgcode")) for name in archive.namelist()):
                 raise ValueError("Provide the editable project separately from the sliced 3MF.")
         reports = verify_walls(source, folder, wall_bends, require_archive=True)
+        extra = {}
+        if motion_settings is not None:
+            extra["motion_settings"] = compare_motion(source, folder, reports, motion_settings)
     except (
         OSError,
         LookupError,
@@ -98,4 +102,5 @@ def check_slice(project, slice_folder, wall_bends=None):
             "Only the detected and requested bends on the reported layers were checked. "
             "Other regions and parts with no bends detected remain unverified."
         ),
+        **extra,
     }
