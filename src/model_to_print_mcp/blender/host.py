@@ -23,6 +23,17 @@ def main():
     if bpy.app.background:
         key = os.environ["MODEL_TO_PRINT_HOST_ID"]
         record = Path(os.environ["MODEL_TO_PRINT_READY"])
+        if sys.argv[-3:-1] == ["--", "--new-design"]:
+            path = Path(sys.argv[-1])
+            if bpy.data.filepath or path.exists() or path.parent != record.parent:
+                raise RuntimeError("Expected a fresh private design destination.")
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            units = bpy.context.scene.unit_settings
+            units.system = "METRIC"
+            units.scale_length = 0.001
+            units.length_unit = "MILLIMETERS"
+            if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(path)):
+                raise RuntimeError("Could not initialize the private design.")
     else:
         key = os.environ["MODEL_TO_PRINT_HOST_ID"] = uuid4().hex
         folder = Path(os.environ["MODEL_TO_PRINT_STATE"]) / "instances"

@@ -23,6 +23,8 @@ After establishing the target and before drawing new geometry, use the host's sk
 
 For live Blender work, call `inspect_scene` first. Match the connected file, scene, objects and selection to the request. A valid target can still be the wrong project. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
 
+If `file` is empty and the maker wants a new independent design, leave the unsaved scene untouched. Call `inspect_scene` again with only `new_design_from` set to that scene's `target_id`. Use the returned temporary blank project and its new target ID without asking for a filename. Explain that the Blender work lasts for this session and review the checked design before slicing. For work on existing objects or in a specific project, stay on the requested target.
+
 Use `objects[].dimensions_mm` for the evaluated mesh's overall world X, Y and Z extents. Use the live measurement when sizing a mating part. Names, earlier exports and notes can be stale. A missing value or an internal clearance needs different evidence.
 
 Keep supplied dimensions, gap direction and per-side or total allowances. Clarify an ambiguous gap or conflicting dimensions before editing. If the maker leaves the gap unspecified, name the mating faces and explain your starting allowance. Prefer a measured fit from a comparable print.
