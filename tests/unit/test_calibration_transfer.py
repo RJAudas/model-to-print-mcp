@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from model_to_print_mcp.validation.toolpaths import Layer
+
 
 @pytest.fixture
 def transfer(monkeypatch):
@@ -16,6 +18,20 @@ def transfer(monkeypatch):
 def test_evidence_stays_outside_checkout(transfer):
     with pytest.raises(ValueError, match="outside the checkout"):
         transfer.run(Path(__file__).parent / "private")
+
+
+def test_layer_heights_match_the_specific_studio_planes(transfer):
+    transfer.check_layer(Layer(1, top=0.2, height=0.2))
+    transfer.check_layer(Layer(203, top=40.6, height=0.199997))
+    transfer.check_layer(Layer(210, top=42, height=0.200001))
+    for invalid in (
+        Layer(1, top=0.2, height=0.200001),
+        Layer(203, top=40.6, height=0.200001),
+        Layer(210, top=42.001, height=0.200001),
+        Layer(210, top=42, height=0.19),
+    ):
+        with pytest.raises(ValueError, match="layer height"):
+            transfer.check_layer(invalid)
 
 
 def test_reject_trace_from_another_revision(transfer, tmp_path):

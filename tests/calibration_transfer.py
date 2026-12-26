@@ -5,6 +5,7 @@ import asyncio
 import json
 import math
 import os
+from ctypes import c_float
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -86,6 +87,17 @@ async def collect(worker, profiles, process):
                     await export(job, name + "-back", {**settings, SEAM: "back"})
 
 
+def check_layer(layer):
+    # Five layers per mm. Studio writes the difference of float32 Z planes
+    # with six significant digits, e.g. 0.199997 at Z 40.6. Keep Z exact.
+    top = layer.index / 5
+    delta = c_float(top).value - c_float((layer.index - 1) / 5).value
+    check(
+        layer.top == top and layer.height in (0.2, float(f"{delta:.6g}")),
+        f"Unexpected layer height at layer {layer.index}.",
+    )
+
+
 def wall_samples(project, folder, roles, poses):
     """Include every root, even on withheld plates that have no handoff report."""
     plates = read(folder / "result.json")["sliced_plates"]
@@ -117,10 +129,7 @@ def wall_samples(project, folder, roles, poses):
         )
         stream.seek(0)
         for layer in layers(stream, parts):
-            check(
-                layer.height == 0.2 and abs(layer.top - 0.2 * layer.index) < 0.001,
-                "Unexpected layer height.",
-            )
+            check_layer(layer)
             for label, part in parts.items():
                 if layer.middle >= part.height:
                     continue
