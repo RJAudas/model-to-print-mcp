@@ -324,12 +324,10 @@ def dialogue(c, code, prompt):
 
 
 def client_folder(project, worker_root):
-    """Never inherit a different test's instructions, tools or skill files."""
-    if not any(project.iterdir()):
-        return project
+    """Concurrent clients can both see an empty project. Give each its own workspace."""
     folder = worker_root.with_name(worker_root.name + "-client")
     if folder.is_relative_to(project):
-        raise ValueError("Use a scratch folder outside the occupied UAT project.")
+        raise ValueError("Use a scratch folder outside the UAT project.")
     folder.mkdir()
     print("Using a separate client folder. Verify desktop filing after the final turn.", flush=True)
     return folder
