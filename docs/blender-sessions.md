@@ -29,7 +29,7 @@ Discovery only knows about participating bridges. **An unregistered window's uns
 
 ## Recover after a change
 
-A changed file, scene, instance or lost bridge stops the operation. Inspect the intended project again, repeat its checks and renew any requested approval. After a lost write response, inspect the model, recovery directory and exports before deciding what to do. Never automatically repeat the write.
+A changed file, scene, instance or lost bridge stops the operation. Inspect the intended project again, repeat its checks and renew any requested approval. If the saved project changed under a dedicated background instance, start a fresh session to load the new file. After a lost write response, inspect the model, recovery directory and exports before deciding what to do. Never automatically repeat the write.
 
 Cooperating servers on the same local account use OS locks in `~/.model-to-print-leases` across state directories and ports. An exited client loses its locks. Blender holds a separate lock through an executing command. An abandoned lock file alone cannot reserve a project. Leave those files in place. This coordination cannot exclude manual edits or unrelated software.
 

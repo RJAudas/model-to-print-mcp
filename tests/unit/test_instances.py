@@ -13,24 +13,25 @@ import pytest
 
 from model_to_print_mcp import instances
 from model_to_print_mcp.blender import lease
+from model_to_print_mcp.lab import LazyLab
 from model_to_print_mcp.quiet import command
 from model_to_print_mcp.validation.session import Session
 
 
 def identity(path, pid=12, scene="Bench"):
-    return dict(
-        pid=pid,
-        file=str(path),
-        scene=scene,
-        blender="5.3.1",
-        target_id="a" * 32,
-        scene_key="b" * 32,
-        scale=0.001,
-        background=True,
-        host=None,
-        load="first",
-        stamp=lease.stamp(path),
-    )
+    return {
+        "pid": pid,
+        "file": str(path),
+        "scene": scene,
+        "blender": "5.3.1",
+        "target_id": "a" * 32,
+        "scene_key": "b" * 32,
+        "scale": 0.001,
+        "background": True,
+        "host": None,
+        "load": "first",
+        "stamp": lease.stamp(path),
+    }
 
 
 @pytest.fixture
@@ -63,7 +64,7 @@ def test_selection_preserves_unsaved_edits_and_disambiguates(folder):
         instances.select([first, second], [a])
     with pytest.raises(ValueError, match="Ambiguous.*different live file"):
         instances.select([first], [folder.parent / a.name], project=a.name)
-    for request in [dict(pid=15), dict(scene="Other")]:
+    for request in [{"pid": 15}, {"scene": "Other"}]:
         with pytest.raises(ValueError):
             instances.select([first], [a], project=a.name, **request)
     for name in ["../A.blend", str(a), ".", "", "missing.blend"]:
@@ -87,9 +88,8 @@ def test_session_reserves_process_and_file_even_through_alias(folder):
             pass
     with lease.reserve(identity(alias, 13)):
         pass
-    with lease.reserve(identity("")):
-        with pytest.raises(lease.Busy), lease.reserve(identity(b)):
-            pytest.fail("An unsaved scene already owns this instance")
+    with lease.reserve(identity("")), pytest.raises(lease.Busy), lease.reserve(identity(b)):
+        pytest.fail("An unsaved scene already owns this instance")
 
 
 def test_inflight_write_outlives_client_and_delayed_write_cannot_follow(folder):
@@ -132,9 +132,8 @@ with reserve(json.loads(sys.argv[1]), Path(sys.argv[2])) as claim:
     )
     old = json.loads(result.stdout)
     assert Path(old["ticket"]).is_file()
-    with lease.reserve(info, root):
-        with pytest.raises(ConnectionError), lease.operation(old):
-            pytest.fail("Abandoned ticket accepted")
+    with lease.reserve(info, root), pytest.raises(ConnectionError), lease.operation(old):
+        pytest.fail("Abandoned ticket accepted")
 
 
 def test_blender_fences_reload_disk_replacement_and_late_execution(folder, monkeypatch):
@@ -179,22 +178,22 @@ class Bridge:
             if action == "inspect":
                 return dict(self.info, objects=[], count=0)
             if action == "check":
-                part = dict(
-                    id="1",
-                    fingerprint="same",
-                    passed=True,
-                    bounds_mm=[[], []],
-                    dimensions_mm=[1, 1, 1],
-                    triangles=12,
-                    slide="",
-                    role="",
-                    name="Item",
-                )
-                return dict(passed=True, parts={"1": part})
+                part = {
+                    "id": "1",
+                    "fingerprint": "same",
+                    "passed": True,
+                    "bounds_mm": [[], []],
+                    "dimensions_mm": [1, 1, 1],
+                    "triangles": 12,
+                    "slide": "",
+                    "role": "",
+                    "name": "Item",
+                }
+                return {"passed": True, "parts": {"1": part}}
             if action == "stage":
                 (Path(kwargs["directory"]) / "part-1.stl").touch()
                 self.info["load"] = "changed"
-                return dict(files=[{"id": "1"}])
+                return {"files": [{"id": "1"}]}
             if action == "validate":
                 return {}
             pytest.fail(f"Unexpected operation {action}")
@@ -210,7 +209,7 @@ def test_mixed_discovery_prefers_configured_live_model_and_never_falls_back(fold
     @asynccontextmanager
     async def launch(path):
         started.append(path)
-        yield dict(pid=13, port=45556, host="private")
+        yield {"pid": 13, "port": 45556, "host": "private"}
 
     monkeypatch.setattr(instances, "dedicated", launch)
     ports = {45555: configured, 45556: other}
@@ -229,8 +228,20 @@ def test_mixed_discovery_prefers_configured_live_model_and_never_falls_back(fold
             other.info["load"] = "reload"
             with pytest.raises(ConnectionError, match="stale"):
                 await peer.call("inspect")
+            with pytest.raises(lease.Busy), lease.reserve(identity(b, 14)):
+                pytest.fail("A transport loss released the private project")
+            other.info["load"] = "first"
             assert (await peer.call("inspect"))["pid"] == 13
             assert started == [b]
+            b.write_bytes(b"replacement on disk")
+            other.info["stamp"] = lease.stamp(b)
+            with pytest.raises(ConnectionError, match="stale"):
+                await peer.call("inspect")
+            with pytest.raises(ConnectionError, match="fresh session"):
+                await peer.call("inspect", project=b.name)
+            with pytest.raises(ConnectionError, match="Inspect"):
+                await peer.call("create")
+            assert "create" not in other.calls and started == [b]
             assert (await owner.call("inspect"))["pid"] == 12
         finally:
             await peer.close()
@@ -247,12 +258,57 @@ def test_mixed_discovery_prefers_configured_live_model_and_never_falls_back(fold
     asyncio.run(run())
 
 
+def test_transport_exit_between_approval_and_inspect_retires_the_job(folder, monkeypatch):
+    monkeypatch.setenv("BLENDER_MCP_PORT", "45555")
+    bridge = Bridge(identity(folder / "A.blend"))
+
+    @asynccontextmanager
+    async def connect():
+        yield bridge
+
+    async def run():
+        lost = asyncio.get_running_loop().create_future()
+
+        def factory(port):
+            lab = LazyLab(connect)
+            if not lost.done():
+                lab.stop.wait = lambda: lost
+            return lab
+
+        router = instances.Router(factory)
+        service = Session(router)
+        try:
+            # Simulate loss of the Lab child after the server has received a
+            # review, with the same Blender PID, file and scene still available.
+            target = (await service.inspect())["target_id"]
+            job = await service.check(target, ["1"], review_required=True)
+            await service.inspect()
+            assert service.job(job["job_id"])["review"]["revision"] == job["review"]["revision"]
+            lost.set_exception(ConnectionError("lost Lab"))
+            await router.bridge.task
+            with pytest.raises(RuntimeError, match="Lab unavailable"):
+                await service.inspect()
+            assert not service.jobs
+            await service.inspect()
+            with pytest.raises(ValueError, match="No current job"):
+                await service.export(
+                    job["job_id"], "old", approved_revision=job["review"]["revision"]
+                )
+            assert "stage" not in bridge.calls
+        finally:
+            if not lost.done():
+                lost.set_result(None)
+            await router.close()
+
+    asyncio.run(run())
+
+
 def test_registry_verified_and_exit_releases_while_session_idle(folder, monkeypatch):
     a, b = sorted(instances.projects())
     state = folder.parent / "state/instances"
     state.mkdir(parents=True)
     for i in [12, 13]:
-        (state / f"{i}.json").write_text(json.dumps(dict(pid=i, port=i, host=str(i))))
+        (state / f"{i}.json").write_text(json.dumps({"pid": i, "port": i, "host": str(i)}))
     first = Bridge(dict(identity(a), host="wrong"))
     second = Bridge(dict(identity(b, 13), host="13"))
     router = instances.Router({12: first, 13: second}.__getitem__)

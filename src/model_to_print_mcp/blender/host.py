@@ -33,7 +33,7 @@ def main():
     # Lab v1.0.3 start() has no return value. Read the port after bind/listen.
     port = bridge._state.sock.getsockname()[1]
     temp = record.with_suffix(".tmp")
-    temp.write_text(json.dumps(dict(pid=os.getpid(), port=port, host=key)), encoding="utf8")
+    temp.write_text(json.dumps({"pid": os.getpid(), "port": port, "host": key}), encoding="utf8")
     temp.replace(record)
     if not bpy.app.background:
         atexit.register(record.unlink, missing_ok=True)

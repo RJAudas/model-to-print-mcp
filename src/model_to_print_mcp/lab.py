@@ -110,7 +110,11 @@ class LazyLab:
             self.ready.set()
 
     async def call(self, action, **payload):
-        if self.task is None or (self.task.done() and action == "inspect"):
+        # A failed initial connection can retry. A bound transport must report
+        # its loss so Session retires every job before a new inspection.
+        if self.task is None or (
+            self.task.done() and action == "inspect" and "claim" not in payload
+        ):
             self.failure = None
             self.ready.clear()
             self.task = asyncio.create_task(self.serve())
@@ -146,8 +150,8 @@ async def bridge(port):
 
 
 @asynccontextmanager
-async def connect():
-    router = Router(lambda port: LazyLab(lambda: bridge(port)))
+async def connect(*, lease_root=None):
+    router = Router(lambda port: LazyLab(lambda: bridge(port)), lease_root)
     try:
         yield router
     finally:

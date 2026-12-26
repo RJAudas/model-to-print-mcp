@@ -156,22 +156,20 @@ async def dedicated(path):
             "--python",
             str(script),
         ]
-        with (
-            (root / "host.log").open("xb") as log,
-            subprocess.Popen(
-                command(args, receipt),
+        with (root / "host.log").open("xb") as log:
+            proc = await asyncio.create_subprocess_exec(
+                *command(args, receipt),
                 cwd=root,
                 env=env,
                 stdin=subprocess.PIPE,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ) as proc,
-        ):
+            )
             try:
                 async with asyncio.timeout(35):
                     while not ready.is_file():
-                        if proc.poll() is not None:
+                        if proc.returncode is not None:
                             raise ConnectionError("Dedicated Blender failed to start.")
                         await asyncio.sleep(0.05)
                 record = json.loads(ready.read_bytes())
@@ -184,17 +182,19 @@ async def dedicated(path):
             finally:
                 proc.stdin.close()
                 try:
-                    await asyncio.to_thread(proc.wait, timeout=8)
-                except subprocess.TimeoutExpired:
+                    await asyncio.wait_for(proc.wait(), timeout=8)
+                except TimeoutError:
                     proc.kill()
-                    proc.wait()
+                    await proc.wait()
 
 
 class Router:
     """All callers are serialized by Session. Only an inspection can obtain a lease."""
 
-    def __init__(self, factory):
+    def __init__(self, factory, lease_root=None):
         self.factory = factory
+        self.lease_root = lease_root
+        self.lease = ExitStack()
         self.resources = AsyncExitStack()
         self.owner = AsyncExitStack()
         self.private = None
@@ -216,17 +216,11 @@ class Router:
 
     async def bind(self, selectors):
         automatic = "MODEL_TO_PRINT_PROJECTS" in os.environ
-        if self.private and not alive(self.private["pid"]):
-            await self.owner.aclose()
-            self.private = None
         async with AsyncExitStack() as host, AsyncExitStack() as stack:
             live = []
-            ports = (
-                endpoints(automatic) if not self.private else {self.private["port"]: self.private}
-            )
-            for port, record in ports.items():
+            for port, record in endpoints(automatic).items():
                 live.append(await self.discover(stack, port, record))
-            saved = projects() if automatic and not self.private else []
+            saved = projects() if automatic else []
             choice = select([info for _, info in live], saved, **selectors)
             for bridge, info in live:
                 if info is choice:
@@ -248,9 +242,8 @@ class Router:
                         "Dedicated Blender loaded an unexpected project or scene."
                     )
                 choice = info
-            lease = stack.enter_context(ExitStack())
             try:
-                claim = lease.enter_context(reserve(choice))
+                claim = self.lease.enter_context(reserve(choice, self.lease_root))
             except Busy as exc:
                 raise ValueError(str(exc)) from exc
             self.claim = claim
@@ -258,13 +251,13 @@ class Router:
                 self.private = record
                 self.owner = host.pop_all()
             self.resources = stack.pop_all()
-            self.watcher = asyncio.create_task(self.watch(choice["pid"], lease))
+            self.watcher = asyncio.create_task(self.watch(choice["pid"]))
 
-    async def watch(self, pid, lease):
+    async def watch(self, pid):
         while alive(pid):
             await asyncio.sleep(0.5)
         # Keep the failed binding until a request observes the loss.
-        lease.close()
+        self.lease.close()
 
     async def call(self, action, **payload):
         if self.claim is None:
@@ -274,6 +267,20 @@ class Router:
         try:
             if self.watcher.done():
                 raise ConnectionError("Blender exited.")
+            if self.bridge is None:
+                if action != "inspect":
+                    raise ConnectionError("Inspect the private Blender project again.")
+                bridge, info = await self.discover(
+                    self.resources, self.private["port"], self.private
+                )
+                # Probing again can see a replacement on disk while Blender still
+                # has the old scene in memory. Never adopt a new stamp here.
+                if info != self.claim["identity"]:
+                    raise ConnectionError(
+                        "The private project changed since launch. "
+                        "Start a fresh session for the new file."
+                    )
+                self.bridge = bridge
             if action == "inspect" and not matches(self.claim["identity"], **payload):
                 await self.bridge.call("validate", claim=self.claim)
                 raise ValueError("This session already owns a different Blender target.")
@@ -281,23 +288,24 @@ class Router:
         except ValueError:
             raise  # A normal modeling refusal leaves the target intact.
         except BaseException:
-            # A lost Lab response must not discard a private model's unsaved edits.
-            await self.disconnect()
+            if self.private and not self.watcher.done():
+                # Keep the private process, its unsaved work and its original
+                # reservation. Only an explicit inspection may reopen Lab.
+                self.bridge = None
+                await self.resources.aclose()
+            else:
+                await self.close()
             raise
         if action == "inspect":
             data["_leased"] = True
         return data
 
-    async def disconnect(self):
+    async def close(self):
         if self.watcher is not None:
             self.watcher.cancel()
             await asyncio.gather(self.watcher, return_exceptions=True)
             self.watcher = None
         self.claim = None
-        await self.resources.aclose()
-
-    async def close(self):
-        try:
-            await self.disconnect()
-        finally:
-            await self.owner.aclose()
+        self.private = None
+        async with self.owner, self.resources:
+            self.lease.close()
