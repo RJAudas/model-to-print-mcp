@@ -27,7 +27,7 @@ async def lifespan(server):
 
     @cache
     def live():
-        # Only live tools need a journal directory and bridge lock.
+        # Only live tools need a journal directory and project reservation.
         return Session(lab)
 
     try:
@@ -81,9 +81,19 @@ async def verify_slice(
 
 
 @mcp.tool()
-async def inspect_scene(ctx: Context, evidence_id: ID | None = None) -> Result:
+async def inspect_scene(
+    ctx: Context,
+    evidence_id: ID | None = None,
+    project: str | None = None,
+    scene: str | None = None,
+    pid: int | None = None,
+) -> Result:
     """Read the active Blender file, scene, units, selection and object IDs without editing.
 
+    To select an intended project, give its .blend filename (no path). Prefer a live
+    match. With MODEL_TO_PRINT_PROJECTS a saved project can open in a private
+    background instance. Use scene or pid to resolve ambiguous live matches.
+    The first inspection reserves the instance and file until the session ends.
     Use objects[].dimensions_mm for evaluated mesh extents along world X, Y and Z,
     including when sizing a mating part. Null means unavailable. These are overall
     dimensions, not internal gaps. Match the file and scene before using target_id.
@@ -96,7 +106,7 @@ async def inspect_scene(ctx: Context, evidence_id: ID | None = None) -> Result:
     async with service.serial():
         if evidence_id is not None:
             return service.evidence.find(evidence_id)
-        return respond(await service.inspect())
+        return respond(await service.inspect(project=project, scene=scene, pid=pid))
 
 
 @mcp.tool()
