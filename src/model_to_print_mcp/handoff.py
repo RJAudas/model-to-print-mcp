@@ -56,6 +56,18 @@ def readme(index):
             f"- Plate {part['plate']} · {label(part['name'])} "
             f"([{part['file']}]({part['file']})) · {part['wall_status'].replace('_', ' ')}"
         )
+    if "color_plates" in index:
+        lines.extend(["", "## Color plates", ""])
+        for plate in index["color_plates"]:
+            lines.append(
+                f"- Plate {plate['plate']} · {label(plate['name'])} · "
+                f"slot {plate['filament_slot']} · `{plate['color']}`"
+            )
+            for part in plate["parts"]:
+                if "wall_loops" in part:
+                    lines.append(f"  - Part {part['part_id']} · {part['wall_loops']} wall loops")
+        if index["critical_bends"]:
+            lines.extend(["", "The scene index keeps the original bend marks by STL name."])
     lines.extend(["", "## Saved project settings", ""])
     for key, value in index["settings"].items():
         lines.append(f"- `{key}` = {label(value)}")
@@ -112,6 +124,15 @@ def stage(batch, folder, job_id, review, approval, files, project, stls):
         wall_evidence="wall-evidence.json",
         sha256={**hashes, "wall-evidence.json": hashlib.sha256(evidence).hexdigest()},
     )
+    if "color_plates" in project:
+        assigned = sorted(
+            (p["part_id"], plate["plate"])
+            for plate in project["color_plates"]
+            for p in plate["parts"]
+        )
+        if assigned != sorted((p["id"], p["plate"]) for p in parts):
+            raise ValueError("Color plates and verified assignments differ.")
+        index.update(color_plates=project["color_plates"], critical_bends=project["critical_bends"])
     records = {
         "wall-evidence.json": evidence,
         "scene-index.json": encode(index),

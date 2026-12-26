@@ -358,10 +358,12 @@ class Session:
         wall_bends=None,
         *,
         approved_revision=None,
+        color_plates=None,
     ):
         import tempfile
 
         from .. import handoff
+        from ..plates import validate_layout
         from ..process import PRINT_DEFAULTS
         from ..studio import make_project
         from .bed import AXES
@@ -370,6 +372,9 @@ class Session:
 
         job = self.job(job_id)
         parts = job["parts"]
+        options = {}
+        if color_plates is not None:
+            options["color_plates"] = validate_layout(color_plates, job["exports"])
         profile_axes = profile_axes or {}
         load_axes = load_axes or {}
         build_axes = build_axes or {}
@@ -447,7 +452,7 @@ class Session:
 
             def prepare():
                 project = make_project(
-                    batch, folder, verified, parts, wall_bends, before_slice=before_slice
+                    batch, folder, verified, parts, wall_bends, before_slice=before_slice, **options
                 )
                 staged = None
                 if project["status"] == "sliced":

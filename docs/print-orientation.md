@@ -39,7 +39,7 @@ The server checks all three [resolved profiles](windows.md#3-configure-the-demo-
 
 Each Studio invocation has a new private folder. A nonzero exit or rejected report stops that attempt. A successful report needs a finite positive layer height and exactly the expected plates and parts. The report, requested sliced 3MF and G-code for every plate must be present, nonempty and at least as recent as the start of the attempt. Missing batch evidence takes precedence over diagnosing an individual bend.
 
-With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses one filament and the local machine and process profiles. Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
+With both Studio settings configured, open the returned `studio_project.path` **as a project**. Each batch uses the local machine, process and filament profiles. For two colors of that filament, request [two named plates](two-plate-export.md). Studio arranges the print copies without choosing a new bed face. The server enables Arachne, support and prime tower, keeps at least two wall loops and records the desktop process overrides after the last Studio rewrite. It discards temporary G-code from the editable file, then reopens it for a test slice with arrangement disabled. Each plate must use Arachne, and every part must appear once with its expected triangle count, dimensions and base height. No print is sent.
 
 Every generated project disables first-layer and top single-wall shortcuts. The server calibrates the first layer only for the matching 36 mm rail and 10 mm carriage on the P3C 0.4 mm nozzle, PLA Basic, textured PEI and 0.20 mm Standard setup. Both calibrated sections use a rear seam and 0.40 mm first-layer lines.
 
@@ -50,9 +50,9 @@ Every generated project disables first-layer and top single-wall shortcuts. The 
 
 Increasing the nominal gap widens the cavity. The 0.30 mm section lost the inner wall at both roots on layer one with the normal first-layer settings and with the 0.25 mm calibration. Reducing compensation to 0.04 mm kept the first-layer paths continuous in the test slice. The modeled clearance stays unchanged. Check first-layer flare and entry fit on a physical sample.
 
-The server verifies each project against its measured sections and checks the reference cuts separately. For the 0.30 mm section the carriage cuts shift 0.075 mm outward on each side. Use `--gap-mm 0.30` with the offline reference checker for that variant. The standalone process helper's `--coupon` option still targets the original 0.25 mm example.
+The server verifies each project against its measured sections. It also checks the reference cuts when both parts share one plate. For the 0.30 mm section the carriage cuts shift 0.075 mm outward on each side. Use `--gap-mm 0.30` with the offline reference checker for that variant. The standalone process helper's `--coupon` option still targets the original 0.25 mm example.
 
-Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or multicolor project preserve its assignments in a separate editable master and verify the settings again after the final save.
+Other parts keep their normal first-layer width and elephant-foot compensation. For a painted or mixed-material project preserve its assignments in a separate editable master and verify the settings again after the final save.
 
 ## Verify load-bearing bends
 

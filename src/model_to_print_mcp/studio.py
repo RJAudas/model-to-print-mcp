@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 from .evidence import current
 from .handoff import digest
+from .plates import assembly_args, check_layout, restore_names
 from .process import PRINT_DEFAULTS, SETTINGS, Coupon, _settings, prepare, prepare_project
 from .settings import setting
 from .slice_queue import slot
@@ -18,7 +19,7 @@ from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
 from .validation.coupon import check
 from .validation.placement import check_member, checking, gcode_path, preflight
 from .validation.slice import SliceError, read_report, require_output
-from .validation.walls import InterruptedWall, verify_walls
+from .validation.walls import InterruptedWall, WallBend, verify_walls
 
 
 def reference_coupon(records, parts, inputs):
@@ -69,7 +70,7 @@ def reference_coupon(records, parts, inputs):
     return None
 
 
-def editable(source, target):
+def editable(source, target, color_plates=None):
     """Discard temporary slice products, keeping Studio's resolved nozzle metadata."""
     with ZipFile(source) as archive, ZipFile(target, "x") as out:
         for entry in archive.infolist():
@@ -87,6 +88,8 @@ def editable(source, target):
                     for plate in root.findall("plate"):
                         root.remove(plate)
                 else:
+                    if color_plates:
+                        restore_names(root, color_plates)
                     for node in root.findall(".//metadata[@key='gcode_file']"):
                         node.set("value", "")
                 data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
@@ -122,15 +125,28 @@ def validate_slice(folder, records, plates):
         raise SliceError("Studio skipped a part.")
 
 
-def prepare_copy(work, source, inputs, reference, rear_seam):
+def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None, thumbnails=None):
     candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
-    prepare_project(source, candidate, coupon=reference, rear_seam=rear_seam)
+    overrides = {
+        part.filename: part.wall_loops
+        for plate in color_plates or []
+        for part in plate.parts
+        if part.wall_loops
+    }
+    prepare_project(
+        source, candidate, coupon=reference, rear_seam=rear_seam, object_walls=overrides
+    )
     with ZipFile(candidate) as z:
         settings = json.loads(z.read(SETTINGS))
+        if color_plates:
+            check_layout(z, color_plates, inputs["filament"], thumbnails=thumbnails)
         if (
             settings.get("printer_settings_id") != inputs["machine"]["name"]
             or settings.get("print_settings_id") != inputs["process"]["name"]
-            or settings.get("filament_settings_id") != [inputs["filament"]["name"]]
+            or (
+                not color_plates
+                and settings.get("filament_settings_id") != [inputs["filament"]["name"]]
+            )
             or not valid_height(settings.get("layer_height"))
         ):
             raise SliceError("Check the draft project profile IDs and layer height.")
@@ -143,14 +159,16 @@ def prepare_copy(work, source, inputs, reference, rear_seam):
     return candidate, settings, digest(candidate)
 
 
-def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice=None):
+def make_project(
+    batch, folder, records, parts, wall_bends=None, *, before_slice=None, color_plates=None
+):
     if setting("STUDIO") and setting("PROFILES"):
         with slot():
-            return _project(batch, folder, records, parts, wall_bends, before_slice)
-    return _project(batch, folder, records, parts, wall_bends, before_slice)
+            return _project(batch, folder, records, parts, wall_bends, before_slice, color_plates)
+    return _project(batch, folder, records, parts, wall_bends, before_slice, color_plates)
 
 
-def _project(batch, folder, records, parts, wall_bends, before_slice):
+def _project(batch, folder, records, parts, wall_bends, before_slice, color_plates):
     """Only the operator's trusted configuration can select the executable or presets."""
     for item in records:
         pose = item["orientation"]
@@ -159,6 +177,8 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
     path = setting("STUDIO")
     profiles = setting("PROFILES")
     if not path and not profiles:
+        if color_plates:
+            raise ValueError("Configure Studio for color plates.")
         if wall_bends:
             raise ValueError("Configure Studio to verify required bends.")
         return {
@@ -194,6 +214,15 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
     if before_slice is not None:
         before_slice()
     with attempt(work, "draft", records) as (draft, since):
+        draft_records = records
+        if color_plates:
+            args = assembly_args(
+                color_plates, batch, draft, _settings(profile, reference)["wall_loops"]
+            )
+            aliases = {part.part_id: part.alias for p in color_plates for part in p.parts}
+            draft_records = [dict(r, path=aliases[r["id"]]) for r in records]
+        else:
+            args = ["--load-filaments", work / "filament.json", "--arrange", "1"]
         run(
             studio,
             work,
@@ -201,15 +230,12 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
             [
                 "--load-settings",
                 f"{work / 'machine.json'};{resolved}",
-                "--load-filaments",
-                work / "filament.json",
-                "--arrange",
-                "1",
+                *args,
                 "--slice",
                 "0",
                 "--export-3mf",
                 "draft.3mf",
-                *files,
+                *([] if color_plates else files),
             ],
             deadline,
         )
@@ -226,13 +252,20 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
             model = ET.fromstring(archive.read("3D/3dmodel.model"))
             if len(model.findall("{*}build/{*}item")) != len(files):
                 raise SliceError("Incomplete 3MF.")
+            thumbnails = None
+            if color_plates:
+                thumbnails = check_layout(
+                    archive, color_plates, inputs["filament"], draft=True, sliced=True
+                )
             names = [obj["name"] for p in plates for obj in p["objects"]]
-            if sorted(names) != sorted(f.name for f in files):
+            if sorted(names) != sorted(Path(r["path"]).name for r in draft_records):
                 raise SliceError("Studio did not slice the complete batch.")
-            for plate in validate_slice(draft, records, plates):
+            for plate in validate_slice(draft, draft_records, plates):
                 check_member(archive, gcode_path(draft, plate))
-        editable(path, source)
-        candidate, settings, project_hash = prepare_copy(work, source, inputs, reference, False)
+        editable(path, source, color_plates)
+        candidate, settings, project_hash = prepare_copy(
+            work, source, inputs, reference, False, color_plates, thumbnails
+        )
 
     def inspect_copy(name, candidate, settings, project_hash):
         if evidence := current.get():
@@ -254,6 +287,15 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
             except (OSError, ValueError):
                 # Let the verifier classify a rejected slice or missing output first.
                 slice_hash = None
+
+            def validate(plates):
+                if color_plates:
+                    with ZipFile(archive) as z:
+                        check_layout(
+                            z, color_plates, inputs["filament"], sliced=True, thumbnails=thumbnails
+                        )
+                return validate_slice(test, records, plates)
+
             reports = verify_walls(
                 candidate,
                 test,
@@ -261,9 +303,10 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
                 require_archive=True,
                 archive_path=archive,
                 since=since,
-                validate=lambda plates: validate_slice(test, records, plates),
+                validate=validate,
             )
-            if reference and check(test, since=since, coupon=reference):
+            # The extra fixed-cut coupon check requires both parts on one bed.
+            if reference and not color_plates and check(test, since=since, coupon=reference):
                 raise SliceError("A reference dovetail bend lost a continuous wall.")
             by_name = {report["part"]: report for report in reports}
             for item in records:
@@ -288,7 +331,9 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         # Try once on a fresh private copy. All plates must pass together.
         adjusted = True
         with stage_errors(work, "rear preparation", records):
-            candidate, settings, project_hash = prepare_copy(work, source, inputs, reference, True)
+            candidate, settings, project_hash = prepare_copy(
+                work, source, inputs, reference, True, color_plates, thumbnails
+            )
         reports, by_name, hashes = inspect_copy("rear", candidate, settings, project_hash)
     for item in records:
         report = by_name[Path(item["path"]).name]
@@ -307,7 +352,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         "initial_layer_line_width",
         "elefant_foot_compensation",
     )
-    return {
+    result = {
         "status": "sliced",
         "path": f"{folder}/{final.name}",
         "slice_path": f"{folder}/{sliced.name}",
@@ -322,8 +367,19 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         "wall_bends": reports,
         "seam_adjusted": adjusted,
         "seam_position": settings.get("seam_position"),
-        "reference_cross_check": reference is not None,
+        "reference_cross_check": reference is not None and not color_plates,
         "reference_gap_mm": reference.value if reference else None,
         "initial_layer_line_width": settings.get("initial_layer_line_width"),
         "elefant_foot_compensation": settings.get("elefant_foot_compensation"),
     }
+    if color_plates:
+        result["settings"]["filament_colour"] = settings["filament_colour"]
+        result["color_plates"] = [
+            dict(plate.model_dump(exclude_none=True), plate=i, filament_slot=i)
+            for i, plate in enumerate(color_plates, 1)
+        ]
+        result["critical_bends"] = {
+            name: [WallBend.model_validate(b).model_dump(mode="json") for b in bends]
+            for name, bends in marks.items()
+        }
+    return result
