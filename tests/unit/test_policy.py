@@ -47,6 +47,7 @@ def test_tool_inventory_and_packaging():
         "export_stl",
         "create_dovetail_slide",
         "verify_slice",
+        "prepare_stl",
     }
     for t in tools:
         assert "code" not in t.inputSchema["properties"]

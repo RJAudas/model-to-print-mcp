@@ -1,6 +1,10 @@
 # Model to Print MCP tools
 
-The server advertises five live Blender tools and one read-only file check. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. The file check remains available. A missing input directory affects only the file check.
+The server advertises five live Blender tools and two file tools. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. Both file tools remain available. A missing input directory affects only the file tools.
+
+## Prepare an existing STL
+
+[`prepare_stl`](stl-input.md) checks a trusted STL against its declared units and expected dimensions, chooses a pose for the loads and runs Studio. Supply any critical bend marks. The complete folder includes a print copy, editable 3MF, test slice and file report. It gives no motion or review credit to a live job.
 
 ## Verify an existing slice
 

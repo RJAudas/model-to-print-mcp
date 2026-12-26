@@ -1,6 +1,8 @@
 # Windows setup
 
-**Checking existing files only?** Install Python 3.12 and uv, then run `uv sync --locked --python 3.12` in the checkout. Use the [example configuration](../examples/config.example.toml) with `enabled_tools = ["verify_slice"]` and only `MODEL_TO_PRINT_INPUT` in the environment section. Set it to a dedicated directory of [trusted inputs](tools.md#verify-an-existing-slice). You can skip the Blender, Lab and Studio setup below.
+**Checking an existing slice only?** Install Python 3.12 and uv, then run `uv sync --locked --python 3.12` in the checkout. Use the [example configuration](../examples/config.example.toml) with `enabled_tools = ["verify_slice"]` and only `MODEL_TO_PRINT_INPUT` in the environment section. Set it to a dedicated directory of [trusted inputs](tools.md#verify-an-existing-slice). You can skip the Blender, Lab and Studio setup below.
+
+**Starting with an STL?** Install the same Python server and [configure Studio](#3-configure-the-demo-project). Enable [`prepare_stl`](stl-input.md) with input, output, state, Studio and profiles. Skip Blender and Lab.
 
 For automated checks use the [background workers](testing.md#background-integration-checks). They load the pinned add-on in a disposable process and need no interactive profile. The desktop setup below is for connecting a maker's own project.
 
@@ -53,7 +55,7 @@ $studio = 'C:\Program Files\Bambu Studio\bambu-studio.exe'
 uv run --locked python examples/prepare_studio.py $studio "$local/studio-profiles"
 ```
 
-Repeat into a new directory after a Studio profile change. This leaves installed presets alone. The print server uses a temporary Studio configuration for each batch. Omit both Studio variables for STL-only operation. Setting just one blocks export.
+Repeat into a new directory after a Studio profile change. This leaves installed presets alone. The print server uses a temporary Studio configuration for each batch. Omit both Studio variables for STL-only export from Blender. Setting just one blocks export.
 
 Create `$local/demo`. Merge the [example configuration](../examples/config.example.toml) into its `.codex/config.toml` using absolute local paths. In a new project, use the example as the entire file. Preserve any other entries. Keep the real config private.
 

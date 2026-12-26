@@ -10,6 +10,7 @@ from pydantic import Field, StringConstraints
 from .evidence import respond
 from .lab import LazyLab, connect
 from .standalone import check_slice
+from .stl_input import prepare
 from .validation.session import Session
 from .validation.walls import Bends
 
@@ -45,6 +46,7 @@ mcp = FastMCP(
         "Use the connected project, saved settings, toolpath reports and MCP previews. "
         "Leave desktop-only observations unverified. Retrieve evidence without repeating a check. "
         "Use verify_slice for existing Studio slice files without Blender or reslicing. "
+        "Use prepare_stl for a standalone STL, never to bypass a refused live export. "
         "Inspect the intended live Blender project before modeling. Reuse its measured "
         "dimensions, solid checks and straight motion samples when they inform a design. "
         "The only geometry generator is a dovetail slide. There is no rotational or "
@@ -78,6 +80,38 @@ async def verify_slice(
     Read-only. Never starts Blender or Studio and cannot approve a live job.
     """
     return await asyncio.to_thread(check_slice, project, slice_folder, wall_bends)
+
+
+Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
+NAME_RULE = (
+    "Use 1–40 ASCII letters, digits, underscores or hyphens. "
+    "Start with a letter or digit. No spaces or paths."
+)
+Extent = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False))
+async def prepare_stl(
+    source: str,
+    units: Literal["mm", "cm", "m", "in"],
+    expected_dimensions_mm: tuple[Extent, Extent, Extent],
+    load_axes: Annotated[list[Axis], Field(min_length=1, max_length=2)],
+    folder: Annotated[Name, Field(description="Fresh output folder. " + NAME_RULE)],
+    build_axis: Direction | None = None,
+    wall_bends: Bends | None = None,
+) -> dict[str, object]:
+    """Prepare one trusted STL as a new editable Studio project without Blender.
+
+    Starts a test slice. Use a relative .stl name under MODEL_TO_PRINT_INPUT.
+    Ask for source units, known original XYZ dimensions in mm and load axes.
+    Never guess them. Loads stay in the layer plane. Optional signed build_axis
+    selects which direction points up. Mark critical bends with before, corner,
+    after in print XY from the part minimum (mm), material_side and optional
+    z_range_mm. Returns paths under MODEL_TO_PRINT_OUTPUT only after verification.
+    No assembly clearance, motion or live approval. Never bypass a refused export.
+    """
+    marks = [mark.model_dump(mode="json") for mark in wall_bends or []]
+    return await prepare(source, units, expected_dimensions_mm, load_axes, folder, build_axis, marks)
 
 
 @mcp.tool()
@@ -127,11 +161,6 @@ async def check_mesh(
         )
 
 
-Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
-NAME_RULE = (
-    "Use 1–40 ASCII letters, digits, underscores or hyphens. "
-    "Start with a letter or digit. No spaces or paths."
-)
 Distance = Annotated[float, Field(le=10000, ge=0.001, allow_inf_nan=False)]
 
 

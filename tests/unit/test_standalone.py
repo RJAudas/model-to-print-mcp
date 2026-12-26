@@ -52,7 +52,8 @@ def test_stdio_without_blender_lab_or_studio(tmp_path):
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            assert len(tools) == 6 and tools["verify_slice"].annotations.readOnlyHint
+            assert len(tools) == 7 and tools["verify_slice"].annotations.readOnlyHint
+            assert tools["prepare_stl"].annotations.readOnlyHint is False
             for attempt in range(2):
                 result = await client.call_tool("verify_slice", request)
                 assert not result.isError and result.structuredContent["wall_bends"] == expected
