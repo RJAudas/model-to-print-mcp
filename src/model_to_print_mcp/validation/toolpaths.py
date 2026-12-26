@@ -16,6 +16,7 @@ class Layer:
     height: float = 0
     runs: dict = field(default_factory=lambda: defaultdict(list))
     outer_segments: dict = field(default_factory=lambda: defaultdict(list))
+    inherited_outer: set = field(default_factory=set)
     unclassified: set = field(default_factory=set)
 
     @property
@@ -121,10 +122,12 @@ def layers(lines, labels):
                     and start != point
                 ):
                     layer.outer_segments[label].append((start, point, width))
+                    if not feature:
+                        layer.inherited_outer.add(label)
                 elif (
                     layer
                     and label
-                    and feature is None
+                    and not feature
                     and cmd != "G92"
                     and args.get("E", 0) > 0
                     and {"X", "Y", "I", "J"}.intersection(args)

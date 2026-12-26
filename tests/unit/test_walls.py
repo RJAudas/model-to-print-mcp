@@ -100,12 +100,12 @@ def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
         verify_walls(p, tmp_path, {"angle": [MARK]})
 
 
-def test_unlabeled_arc_cannot_be_diagnosed_as_an_absent_inner_wall(tmp_path):
+@pytest.mark.parametrize("missing", ["both", "inner", "outer", "inherited outer"])
+def test_unlabeled_extrusion_cannot_be_diagnosed_as_a_missing_wall(tmp_path, missing):
     p = project(tmp_path)
-    blocks = inherited_layer()
-    blocks[2] = (
-        blocks[2].split("; FEATURE: Outer wall")[0]
-        + """; FEATURE: Outer wall
+    blocks = gcode().split("; CHANGE_LAYER") if missing == "outer" else inherited_layer()
+    header = blocks[2].split("; FEATURE: Outer wall")[0]
+    outer = """; FEATURE: Outer wall
 G1 X10.2 Y31.8
 G1 Y20.2 E.2
 G1 X25.8 E.2
@@ -113,24 +113,29 @@ G1 Y22.8 E.2
 G1 X12.8 E.2
 G1 Y31.8 E.2
 G1 X10.2 E.2
-; FEATURE: Inner wall
+"""
+    inner = """; FEATURE: Inner wall
 G1 X16 Y22.4
 G2 X12.4 Y22.4 I-1.8 J100 E.2
 G2 X12.4 Y26 I100 J1.8 E.2
 """
-    )
+    blocks[2] = header + (inner + outer if missing == "inner" else outer + inner)
     path = tmp_path / "plate_1.gcode"
     path.write_text("; CHANGE_LAYER".join(blocks))
     companion(p)
     (report,) = verify_walls(p, tmp_path, {"angle": [MARK]})
     assert report["automatic_checks"] == report["requested_checks"] == 4
-    blocks[2] = re.sub(r"; FEATURE: (Outer|Inner) wall\n", "", blocks[2])
+    if missing != "inner":
+        blocks[2] = blocks[2].replace("; FEATURE: Outer wall\n", "")
+    if missing in ("inner", "both"):
+        blocks[2] = blocks[2].replace("; FEATURE: Inner wall\n", "")
     path.write_text("; CHANGE_LAYER".join(blocks))
     companion(p)
     with pytest.raises(SliceError) as error:
         verify_walls(p, tmp_path, {"angle": [MARK]})
     assert re.search("layer 2.*automatic.*unverified", str(error.value))
     assert re.search("layer 2.*mark 1.*unverified", str(error.value))
+    assert "Wall continuity interrupted" not in str(error.value)
 
 
 def test_untagged_full_circle_is_local_to_object_and_layer():

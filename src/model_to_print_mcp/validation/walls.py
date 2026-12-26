@@ -95,7 +95,7 @@ class Findings:
         )
 
 
-def check_turn(bend, runs, segments, diameter):
+def check_turn(bend, runs, layer, label, diameter):
     """Return the failure reason and whether an interruption was measurable."""
     if isinstance(bend, Unmeasurable):
         return bend.reason, False
@@ -103,12 +103,18 @@ def check_turn(bend, runs, segments, diameter):
         # Studio can omit repeated outer tags on a thin single-wall part.
         # Only diagnose a missing inner wall for one connected outer trace
         # spanning the turn and returning to its seam. Never use it to pass.
-        if single_outer_trace(segments, bend, diameter):
+        if label not in layer.unclassified and single_outer_trace(
+            layer.outer_segments[label], bend, diameter
+        ):
             return "missing continuous inner wall", True
         return "missing wall paths or ambiguous wall labels at this turn", False
     problem = continuous(bend, runs, diameter)
     if not problem:
         return None, False
+    # With partial labels the omitted paths could be the very wall being
+    # reported missing. Only fresh runs can establish a successful check.
+    if label in layer.unclassified or label in layer.inherited_outer:
+        return "ambiguous wall labels at this turn", False
     # A path elsewhere on the same layer is not evidence at this turn.
     entry = exit_seen = False
     for _, run in runs:
@@ -172,10 +178,9 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
             ]
             if not probes and (not loops or not runs):
                 findings.add(context, "missing solid section or wall paths")
-            segments = () if label in layer.unclassified else layer.outer_segments[label]
             report["layers"] += 1
             for bend, source in probes:
-                problem, interrupted = check_turn(bend, runs, segments, diameter)
+                problem, interrupted = check_turn(bend, runs, layer, label, diameter)
                 p = bend.corner
                 if not findings.messages and (evidence := current.get()):
                     evidence.layer(number, obj.name, layer, runs, p, problem)
