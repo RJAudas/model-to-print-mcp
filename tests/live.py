@@ -30,6 +30,7 @@ async def exercise(path, background=None):
             "sample_linear_motion",
             "export_stl",
             "verify_slice",
+            "prepare_stl",
         }
 
         async def call(tool, **args):
