@@ -361,6 +361,7 @@ class Session:
     ):
         import tempfile
 
+        from .. import handoff
         from ..process import PRINT_DEFAULTS
         from ..studio import make_project
         from .bed import AXES
@@ -435,28 +436,36 @@ class Session:
             # Studio runs in a worker. Keep all Lab calls on the owning event loop
             # under the existing session lock, including on a seam retry.
             loop = asyncio.get_running_loop()
+            stls = {}
 
             def before_slice():
                 check_cancelled()
+                if not stls:
+                    stls.update({p.name: handoff.digest(p) for p in batch.glob("*.stl")})
                 check = self.recheck(job_id, checks, "before slicing")
                 asyncio.run_coroutine_threadsafe(check, loop).result()
+
+            def prepare():
+                project = make_project(
+                    batch, folder, verified, parts, wall_bends, before_slice=before_slice
+                )
+                staged = None
+                if project["status"] == "sliced":
+                    staged = handoff.stage(
+                        batch, folder, job_id, review, approved_revision, verified, project, stls
+                    )
+                return project, staged
 
             # A cancelled call must leave staging in place until Studio exits.
             stop = threading.Event()
             token = cancelled.set(stop)
-            worker = asyncio.create_task(
-                asyncio.to_thread(
-                    make_project,
-                    batch,
-                    folder,
-                    verified,
-                    parts,
-                    wall_bends,
-                    before_slice=before_slice,
-                )
-            )
+            worker = asyncio.create_task(asyncio.to_thread(prepare))
             try:
-                project = await asyncio.shield(worker)
+                project, staged = await asyncio.shield(worker)
+            except OSError:
+                raise ValueError(
+                    "Could not stage the export handoff. Check local output."
+                ) from None
             except asyncio.CancelledError:
                 stop.set()
                 await asyncio.gather(worker, return_exceptions=True)
@@ -467,7 +476,14 @@ class Session:
                 # Blender remains interactive while Studio works. Include every
                 # tested obstacle, even those outside the exported batch.
                 await self.recheck(job_id, checks, "while slicing")
-            batch.rename(output_path(root, folder))
+            try:
+                if staged is not None:
+                    require(staged == handoff.inventory(batch), "Handoff changed before release.")
+                batch.rename(output_path(root, folder))
+            except OSError:
+                raise ValueError(
+                    "Could not release the export handoff. Check local output."
+                ) from None
         return {
             "job_id": job_id,
             "review": dict(review, export_ids=list(ids)),

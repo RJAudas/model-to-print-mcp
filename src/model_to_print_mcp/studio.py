@@ -3,13 +3,15 @@
 import json
 import math
 import re
+import shutil
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
 from .evidence import current
-from .process import SETTINGS, Coupon, _settings, prepare, prepare_project
+from .handoff import digest
+from .process import PRINT_DEFAULTS, SETTINGS, Coupon, _settings, prepare, prepare_project
 from .settings import setting
 from .slice_queue import slot
 from .studio_run import attempt, load_profiles, run, stage_errors, valid_height
@@ -138,7 +140,7 @@ def prepare_copy(work, source, inputs, reference, rear_seam):
             expected["seam_position"] = "back"
         if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
             raise SliceError("Desktop process overrides were lost.")
-    return candidate, settings
+    return candidate, settings, digest(candidate)
 
 
 def make_project(batch, folder, records, parts, wall_bends=None, *, before_slice=None):
@@ -186,6 +188,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
         raise SliceError("Check the resolved Studio process profile.") from None
     source = work / "editable.3mf"
     final = batch / f"{folder}.3mf"
+    sliced = batch / f"{folder}.gcode.3mf"
     marks = {f"part-{key}.stl": value for key, value in (wall_bends or {}).items()}
     deadline = time.monotonic() + 100
     if before_slice is not None:
@@ -229,9 +232,9 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
             for plate in validate_slice(draft, records, plates):
                 check_member(archive, gcode_path(draft, plate))
         editable(path, source)
-        candidate, settings = prepare_copy(work, source, inputs, reference, False)
+        candidate, settings, project_hash = prepare_copy(work, source, inputs, reference, False)
 
-    def inspect_copy(name, candidate, settings):
+    def inspect_copy(name, candidate, settings, project_hash):
         if evidence := current.get():
             evidence.stage = name
         if before_slice is not None:
@@ -245,12 +248,18 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
                 ["--arrange", "0", "--slice", "0", "--export-3mf", "slice.3mf", candidate],
                 deadline,
             )
+            archive = test / "slice.3mf"
+            try:
+                slice_hash = digest(archive)
+            except (OSError, ValueError):
+                # Let the verifier classify a rejected slice or missing output first.
+                slice_hash = None
             reports = verify_walls(
                 candidate,
                 test,
                 marks,
                 require_archive=True,
-                archive_path=test / "slice.3mf",
+                archive_path=archive,
                 since=since,
                 validate=lambda plates: validate_slice(test, records, plates),
             )
@@ -261,28 +270,49 @@ def _project(batch, folder, records, parts, wall_bends, before_slice):
                 report = by_name[Path(item["path"]).name]
                 if item["orientation"]["roots_checked"] and report["status"] != "verified":
                     raise SliceError(f"Could not locate the expected roots on {report['part']}.")
+            # Keep the original in the attempt for private tracing, including on a retry.
+            if not slice_hash:
+                raise SliceError("Could not confirm the sliced archive.")
+            hashes = {final.name: project_hash, sliced.name: slice_hash}
+            with archive.open("rb") as source_file, sliced.open("xb") as target:
+                shutil.copyfileobj(source_file, target)
             candidate.rename(final)
-            return reports, by_name
+            return reports, by_name, hashes
 
     adjusted = False
     try:
-        reports, by_name = inspect_copy("reopen", candidate, settings)
+        reports, by_name, hashes = inspect_copy("reopen", candidate, settings, project_hash)
     except InterruptedWall:
         if reference or profile.get("seam_position") == "back":
             raise
         # Try once on a fresh private copy. All plates must pass together.
         adjusted = True
         with stage_errors(work, "rear preparation", records):
-            candidate, settings = prepare_copy(work, source, inputs, reference, True)
-        reports, by_name = inspect_copy("rear", candidate, settings)
+            candidate, settings, project_hash = prepare_copy(work, source, inputs, reference, True)
+        reports, by_name, hashes = inspect_copy("rear", candidate, settings, project_hash)
     for item in records:
         report = by_name[Path(item["path"]).name]
         pose = item["orientation"]
         pose["wall_continuity"] = report
         pose["toolpaths_verified"] = report["status"] == "verified"
+    saved_keys = (
+        "printer_settings_id",
+        "print_settings_id",
+        "filament_settings_id",
+        "nozzle_diameter",
+        "curr_bed_type",
+        "layer_height",
+        *PRINT_DEFAULTS,
+        "seam_position",
+        "initial_layer_line_width",
+        "elefant_foot_compensation",
+    )
     return {
         "status": "sliced",
         "path": f"{folder}/{final.name}",
+        "slice_path": f"{folder}/{sliced.name}",
+        "sha256": hashes,
+        "settings": {key: settings[key] for key in saved_keys if key in settings},
         "plates": len({r["plate"] for r in reports}),
         "wall_generator": "arachne",
         "desktop_overrides": True,

@@ -16,6 +16,8 @@ Describe the intended use, anything the part must fit and any constraints you al
 
 Expect the agent to identify the Blender instance, file, scene and revision, explain the dimensions and clearance, and show the travel results and remaining risks. With that review request, the agent should pause before slicing. If the checked design changes, review the new revision before approving it. After approval, a successful export with Studio configured produces oriented STLs and an editable 3MF.
 
+Start with the [README in the new export folder](docs/tools.md#studio-handoff). It identifies the revision, saved settings and plate for each part. Open the editable `.3mf` as a project. The separate `.gcode.3mf` contains the verified test slice. Keep both files with the scene index and wall evidence.
+
 **Background verification is the default.** Ask for a [picture of the checked geometry or wall paths](docs/tools.md#inspect-the-original-check) without bringing Blender or Studio forward. Failed checks include available diagnostic images. You can inspect the actual settings yourself by opening the **3MF as a project** in Studio. Desktop interaction by an agent requires an explicit request.
 
 [Automated tests](docs/testing.md#background-integration-checks) use disposable background Blender instances. Multiple tests can run together while automated Studio jobs queue. Your own application windows stay outside the test workflow.
