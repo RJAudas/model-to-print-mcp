@@ -4,6 +4,7 @@ import json
 import math
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from itertools import pairwise
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
@@ -114,21 +115,51 @@ def check_member(archive, path):
             raise ValueError("Embedded G-code differs from this slice.")
 
 
+@dataclass(frozen=True)
+class Footprints:
+    parts: dict
+    prime_tower_by_part: dict
+
+
+def tower_clearance(tower, box):
+    """Shortest XY distance between two closed first-layer rectangles."""
+    dx = max(0, tower[0] - box[2], box[0] - tower[2])
+    dy = max(0, tower[1] - box[3], box[1] - tower[3])
+    return math.hypot(dx, dy)
+
+
 def footprints(archive, plate):
     data = json.loads(archive.read(f"Metadata/plate_{plate['id']}.json"))
     objects = data["bbox_objects"]
-    boxes = {item["name"]: item["bbox"] for item in objects}
-    if len(boxes) != len(objects) or boxes.keys() != {o["name"] for o in plate["objects"]}:
+    names = {o["name"] for o in plate["objects"]}
+    boxes = {item["name"]: item.get("bbox") for item in objects}
+    # A printable named wipe_tower still needs its own footprint and wall paths.
+    extra = boxes.keys() - names
+    if len(boxes) != len(objects) or names - boxes.keys() or extra - {"wipe_tower"}:
         raise ValueError("Missing or ambiguous local object footprints.")
     for name, box in boxes.items():
         if (
-            len(box) != 4
-            or not all(map(math.isfinite, box))
+            not isinstance(box, list)
+            or len(box) != 4
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in box)
             or box[0] >= box[2]
             or box[1] >= box[3]
         ):
+            if name in extra:
+                raise SliceError("Invalid prime tower footprint.")
             raise ValueError(f"Invalid local footprint for {name}.")
-    return boxes
+    clearances = {}
+    if extra:
+        tower = boxes.pop("wipe_tower")
+        for name, box in boxes.items():
+            gap = tower_clearance(tower, box)
+            if not math.isfinite(gap):
+                raise SliceError("Invalid prime tower footprint clearance.")
+            if gap == 0:
+                reason = SliceError("The prime tower footprint touches or overlaps this part.")
+                raise unverified(plate["id"], [name], str(reason)) from reason
+            clearances[name] = {"bbox_mm": tower, "clearance_mm": gap}
+    return Footprints(boxes, clearances)
 
 
 def slice_candidates(folder, expected, since, archive_path):
@@ -257,7 +288,7 @@ def plate_origin(parts, folder, plate, boxes):
                     if boxes is None:
                         candidates[label] = (0.0, 0.0)  # Must still be proven below.
                     else:
-                        local = boxes[part.name]
+                        local = boxes.parts[part.name]
                         if any(
                             not (
                                 local[0] - EPS <= x <= local[2] + EPS
@@ -313,9 +344,9 @@ def placement_candidate(project, folder, plates, path):
                         raise ValueError("Duplicate plate data in sliced 3MF.")
                     boxes = match_plate(archive, assignments, plate, source)
                 origin = plate_origin(source, folder, plate, boxes)
-                result.append((plate, origin))
+                result.append((plate, origin, boxes.prime_tower_by_part if boxes else {}))
         if path is not None:
-            expected = {f"Metadata/plate_{p['id']}.gcode" for p, _ in result}
+            expected = {f"Metadata/plate_{p['id']}.gcode" for p, _, _ in result}
             if (
                 duplicates
                 or len(assignments) != len(result)
@@ -363,6 +394,14 @@ def preflight(project, folder, reported, since, *, managed, archive_path=None):
 
 
 def plate_origins(project, folder, reported, require_archive, validate, since, archive_path):
+    placements = verified_placements(
+        project, folder, reported, require_archive, validate, since, archive_path
+    )
+    return [(plate, origin) for plate, origin, _ in placements]
+
+
+def verified_placements(project, folder, reported, require_archive, validate, since, archive_path):
+    """Keep origins and tower clearances together from one uniquely matching slice."""
     expected, ordered = preflight(
         project, folder, reported, since, managed=validate is not None, archive_path=archive_path
     )

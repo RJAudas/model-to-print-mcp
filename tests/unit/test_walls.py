@@ -38,8 +38,13 @@ def test_tapered_rounded_entry_control(tmp_path):
         "minimum_confirmed_walls": 2,
         "layers": 7,
         "automatic_checks": 7,
+        "automatic_status": "verified",
         "requested_bends": 2,
         "requested_checks": 14,
+        "requested_results": [
+            {"mark": 1, "status": "verified", "checks": 7, "first_layer": 1, "last_layer": 7},
+            {"mark": 2, "status": "verified", "checks": 7, "first_layer": 1, "last_layer": 7},
+        ],
         "locations": [{"plate_xy_mm": [13.293, 23.293], "first_layer": 1, "last_layer": 7}],
     }
 
