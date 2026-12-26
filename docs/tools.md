@@ -122,7 +122,7 @@ The revision covers the live evaluated parts and tested obstacles on that target
 
 ## Export
 
-`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None, approved_revision=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `MODEL_TO_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
+`export_stl(job_id, folder, profile_axes=None, load_axes=None, build_axes=None, wall_bends=None, approved_revision=None, preview=False, color_plates=None, face_colors=None)` uses an existing passing job. Use a new folder name of 1–40 ASCII letters, digits, hyphens or underscores starting with a letter or digit. Do not use device names, file paths or extensions. The server writes under `MODEL_TO_PRINT_OUTPUT` and returns relative paths, names, triangle counts, print dimensions, orientation, slicer defaults and a `studio_project` report.
 
 The server compares six bed faces for each part. It prefers an end face on recognized extrusions with abrupt shoulders. Generated slides require this orientation. Each optional mapping uses exported IDs and world axes.
 
@@ -136,7 +136,9 @@ X, Y and Z map to print coordinates YZX, ZXY and XYZ. A negative build direction
 
 The server rechecks evaluated geometry, transforms and slide tags. It verifies the staged assembly-space solids, rotates the copies including normals and verifies the new binary lengths, triangle counts and bounds within 0.001 mm. Before each Studio slice, including the draft, reopened project and any seam retry, it checks the live target and all participants again. A changed design requires fresh inspection and checks. Return the changed design for renewed review before slicing.
 
-With [Studio configured](windows.md), expect `studio_project.status` of `sliced` and a relative `path` to an editable `<folder>.3mf`. The default uses one filament slot. For two colors of the same material, supply [`color_plates`](two-plate-export.md). The server test-slices the final project with the bed faces locked, checks each plate and rechecks Blender parts and motion obstacles before releasing the batch. Failed checks, slice warnings and stale data withhold the entire folder. `desktop_overrides` confirms the saved keys. Check the desktop dropdown separately. With Studio unconfigured, the default export returns only STLs and `status` is `unconfigured`. Color plates require Studio.
+With [Studio configured](windows.md), expect `studio_project.status` of `sliced` and a relative `path` to an editable `<folder>.3mf`. The default uses one filament slot. Use [`color_plates`](two-plate-export.md) for two groups of parts on separate plates or [`face_colors`](face-colors.md) for multiple colors on one part. Both options require Studio and use the same filament profile for every color.
+
+The server test-slices the final project with the bed faces locked, checks each plate and rechecks Blender parts and motion obstacles before releasing the batch. Failed checks, slice warnings and stale data withhold the entire folder. `desktop_overrides` confirms the saved keys. Check the desktop dropdown separately. With Studio unconfigured, the default export returns only STLs and `status` is `unconfigured`.
 
 If Studio refuses a slice, report the step (`draft`, `reopen` or `rear`) and the code when available. Stop there. An earlier export cannot verify this attempt. The operator can inspect [private diagnostics](../SECURITY.md) under `studio-failures` in the state folder. Correct the settings or output problem and run a fresh export.
 

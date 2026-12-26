@@ -125,7 +125,9 @@ def validate_slice(folder, records, plates):
         raise SliceError("Studio skipped a part.")
 
 
-def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None, thumbnails=None):
+def prepare_copy(
+    work, source, inputs, reference, rear_seam, color_plates=None, thumbnails=None, paint=None
+):
     candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
     overrides = {
         part.filename: part.wall_loops
@@ -140,11 +142,14 @@ def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None, 
         settings = json.loads(z.read(SETTINGS))
         if color_plates:
             check_layout(z, color_plates, inputs["filament"], thumbnails=thumbnails)
+        if paint:
+            paint.check(z, inputs["filament"])
         if (
             settings.get("printer_settings_id") != inputs["machine"]["name"]
             or settings.get("print_settings_id") != inputs["process"]["name"]
             or (
                 not color_plates
+                and not paint
                 and settings.get("filament_settings_id") != [inputs["filament"]["name"]]
             )
             or not valid_height(settings.get("layer_height"))
@@ -160,15 +165,24 @@ def prepare_copy(work, source, inputs, reference, rear_seam, color_plates=None, 
 
 
 def make_project(
-    batch, folder, records, parts, wall_bends=None, *, before_slice=None, color_plates=None
+    batch,
+    folder,
+    records,
+    parts,
+    wall_bends=None,
+    *,
+    before_slice=None,
+    color_plates=None,
+    paint=None,
 ):
+    args = (batch, folder, records, parts, wall_bends, before_slice, color_plates, paint)
     if setting("STUDIO") and setting("PROFILES"):
         with slot():
-            return _project(batch, folder, records, parts, wall_bends, before_slice, color_plates)
-    return _project(batch, folder, records, parts, wall_bends, before_slice, color_plates)
+            return _project(*args)
+    return _project(*args)
 
 
-def _project(batch, folder, records, parts, wall_bends, before_slice, color_plates):
+def _project(batch, folder, records, parts, wall_bends, before_slice, color_plates, paint):
     """Only the operator's trusted configuration can select the executable or presets."""
     for item in records:
         pose = item["orientation"]
@@ -177,6 +191,8 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
     path = setting("STUDIO")
     profiles = setting("PROFILES")
     if not path and not profiles:
+        if paint:
+            raise ValueError("Configure Studio for face colors.")
         if color_plates:
             raise ValueError("Configure Studio for color plates.")
         if wall_bends:
@@ -215,12 +231,18 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
         before_slice()
     with attempt(work, "draft", records) as (draft, since):
         draft_records = records
+        sources = files
         if color_plates:
             args = assembly_args(
                 color_plates, batch, draft, _settings(profile, reference)["wall_loops"]
             )
             aliases = {part.part_id: part.alias for p in color_plates for part in p.parts}
             draft_records = [dict(r, path=aliases[r["id"]]) for r in records]
+            sources = []
+        elif paint:
+            (file,) = files
+            args, painted = paint.draft_args(draft, file.name)
+            sources = [painted]
         else:
             args = ["--load-filaments", work / "filament.json", "--arrange", "1"]
         run(
@@ -235,7 +257,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                 "0",
                 "--export-3mf",
                 "draft.3mf",
-                *([] if color_plates else files),
+                *sources,
             ],
             deadline,
         )
@@ -253,6 +275,8 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
             if len(model.findall("{*}build/{*}item")) != len(files):
                 raise SliceError("Incomplete 3MF.")
             thumbnails = None
+            if paint:
+                paint.check(archive, inputs["filament"], plates)
             if color_plates:
                 thumbnails = check_layout(
                     archive, color_plates, inputs["filament"], draft=True, sliced=True
@@ -264,7 +288,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                 check_member(archive, gcode_path(draft, plate))
         editable(path, source, color_plates)
         candidate, settings, project_hash = prepare_copy(
-            work, source, inputs, reference, False, color_plates, thumbnails
+            work, source, inputs, reference, False, color_plates, thumbnails, paint
         )
 
     def inspect_copy(name, candidate, settings, project_hash):
@@ -289,6 +313,9 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                 slice_hash = None
 
             def validate(plates):
+                if paint:
+                    with ZipFile(archive) as z:
+                        paint.check(z, inputs["filament"], plates)
                 if color_plates:
                     with ZipFile(archive) as z:
                         check_layout(
@@ -332,7 +359,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
         adjusted = True
         with stage_errors(work, "rear preparation", records):
             candidate, settings, project_hash = prepare_copy(
-                work, source, inputs, reference, True, color_plates, thumbnails
+                work, source, inputs, reference, True, color_plates, thumbnails, paint
             )
         reports, by_name, hashes = inspect_copy("rear", candidate, settings, project_hash)
     for item in records:
@@ -372,8 +399,14 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
         "initial_layer_line_width": settings.get("initial_layer_line_width"),
         "elefant_foot_compensation": settings.get("elefant_foot_compensation"),
     }
-    if color_plates:
+    if paint:
+        result["face_colors"] = [
+            dict(material_slot=c.material_slot, filament_slot=i, color=c.color.upper())
+            for i, c in enumerate(paint.colors, 1)
+        ]
+    if color_plates or paint:
         result["settings"]["filament_colour"] = settings["filament_colour"]
+    if color_plates:
         result["color_plates"] = [
             dict(plate.model_dump(exclude_none=True), plate=i, filament_slot=i)
             for i, plate in enumerate(color_plates, 1)

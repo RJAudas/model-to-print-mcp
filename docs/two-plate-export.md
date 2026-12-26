@@ -20,7 +20,8 @@ distinct name of 1–64 characters without outer whitespace, a distinct RGB colo
 least one part. Order sets the plate and filament slot numbers. Both slots use the
 configured filament profile on the same nozzle. A part can request 2–100 wall loops,
 at least the configured count. Other process settings come from the normal export.
-For painted parts, multiple materials or a custom layout, keep a separate master.
+For several colors on one part, use [face colors](face-colors.md). Keep a separate
+master for multiple materials or a custom layout.
 
 Omit `color_plates` for the usual export. An explicit color request requires Studio.
 The [orientation and bend options](print-orientation.md#verify-load-bearing-bends)
