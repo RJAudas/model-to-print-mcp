@@ -243,9 +243,11 @@ def test_reopen_reports_invalid_bend_spacing(tmp_path, monkeypatch):
     p = project(tmp_path)
     monkeypatch.setenv("MODEL_TO_PRINT_STATE", str(tmp_path / "private"))
     far = WallBend(before=[13, 3], corner=[3, 3], after=[3, 10], material_side="left")
-    with pytest.raises(SliceError, match=r"Place bend probes 1\.5 to 12 nozzle diameters"):
-        with stage_errors(tmp_path, "reopen", []):
-            verify_walls(p, tmp_path, {"angle": [far]})
+    with (
+        pytest.raises(SliceError, match=r"Place bend probes 1\.5 to 12 nozzle diameters"),
+        stage_errors(tmp_path, "reopen", []),
+    ):
+        verify_walls(p, tmp_path, {"angle": [far]})
 
     (report,) = verify_walls(p, tmp_path, {"angle": [MARK]})
     assert report["requested_checks"] == report["layers"] == 4
