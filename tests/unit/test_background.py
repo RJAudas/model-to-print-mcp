@@ -23,7 +23,8 @@ def part():
     return {"parts": {"23": [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]]]}}
 
 
-def test_occupied_project_gets_fresh_client(tmp_path, monkeypatch):
+@pytest.mark.parametrize("occupied", [False, True])
+def test_uat_workers_get_separate_clients(tmp_path, monkeypatch, occupied):
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
@@ -31,15 +32,23 @@ def test_occupied_project_gets_fresh_client(tmp_path, monkeypatch):
 
     project = tmp_path / "project"
     project.mkdir()
-    worker = tmp_path / "run"
-    assert client_folder(project, worker) == project
     instructions = project / "AGENTS.md"
-    instructions.write_text("other work")
-    isolated = client_folder(project, worker)
-    assert isolated.parent == tmp_path and not any(isolated.iterdir())
-    assert instructions.read_text() == "other work"
+    if occupied:
+        instructions.write_text("other work")
+    first = client_folder(project, tmp_path / "first")
+    second = client_folder(project, tmp_path / "second")
+    for folder in (first, second):
+        assert folder.parent == tmp_path and not any(folder.iterdir())
+    (first / "can.scad").write_text("first")
+    (second / "can.scad").write_text("second")
+    assert (first / "can.scad").read_text() == "first"
+    assert (second / "can.scad").read_text() == "second"
+    if occupied:
+        assert instructions.read_text() == "other work"
+    else:
+        assert not any(project.iterdir())
     with pytest.raises(FileExistsError):
-        client_folder(project, worker)
+        client_folder(project, tmp_path / "first")
     with pytest.raises(ValueError):
         client_folder(project, project / "run")
 
