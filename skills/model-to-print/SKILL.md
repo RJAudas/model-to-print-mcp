@@ -1,6 +1,6 @@
 ---
 name: model-to-print
-description: Use Model to Print MCP for printable Blender parts, motion checks, orientation, Bambu Studio project preparation and sliced wall verification.
+description: Use Model to Print MCP to design or revise Blender parts, check motion and print orientation, prepare Bambu Studio projects and verify sliced walls.
 ---
 
 # Model to Print
@@ -8,6 +8,8 @@ description: Use Model to Print MCP for printable Blender parts, motion checks, 
 Start from the requested result and the available input. For a live Blender model, use the five MCP tools below. For an existing trusted 3MF and its matching Studio slice, use `verify_slice` directly. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
 
 Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
+
+Design for printing by default. Before modeling or revising a part, explain the expected load, print pose, room for continuous walls, fit and access to remove supports. Plan to stop for design review before slicing, even when the maker asks for printable files. If the maker specifies another purpose, such as a visual mock-up, follow that brief and skip unrequested print preparation.
 
 Verify in the background by default. Do not request Computer Use, inspect the screen, change focus, use the clipboard, simulate input or open an application window unless the maker explicitly asks for desktop interaction. This includes looking up skills, troubleshooting and checking output. Read instructions through the host's skill reader. If they are unavailable, use tool descriptions and report any limitation. Use the connected Blender project for requested work, including unsaved edits. Never substitute a saved copy or a window that happens to be active.
 
@@ -43,7 +45,7 @@ Use `create_dovetail_slide` only for a new dovetail matching the generator's pro
 
 ## Choose the checks
 
-- Call `check_mesh` with the IDs to export. Set `review_required=true` if the maker asks for review before slicing, including after reconnecting. A selected bracket can use the resulting job directly. Explain defects per part if no job was issued.
+- Call `check_mesh` with the intended part IDs. Set `review_required=true` for new print designs, revisions and explicit review requests, including after reconnecting. If the maker only wants an existing part prepared without review, use the passing job directly. Explain defects per part if no job was issued.
 - For generated slides or requested travel, use `sample_linear_motion` on that job. Identify the moving part, every fixed part including stops, signed world axis, distance and step. The generated carriage moves against its rail. Include obstacles even when they will stay out of the STL files.
 - When the maker leaves travel unspecified, use the new slide's `full_travel` fields together in one motion call. The offsets run from `-reverse_mm` through the current pose to `+travel_mm` along the chosen axis. Honor an explicit one-way request as given. Separate sweeps cannot be combined on a job.
 - Report the sample interval, first blocked position and obstacle when present. Use the overlap at that position to guide a revision when requested. Distinguish contact from positive volume. A clear result covers the tested positions only. Leave clearance, retention, strength and physical fit unverified unless supported by separate evidence.
@@ -67,11 +69,19 @@ A failed sweep or a mismatch with the recorded motion invalidates the earlier pa
 
 Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
 
-With Studio configured, `export_stl` runs a test slice. For a requested review, show the Blender instance (PID), file, scene and revision from the latest passing `review`, with the design, measurements, checks and remaining risks. Wait for the maker's approval of that revision. Supply that exact `review.revision` as `approved_revision` directly on export. The server rechecks the live parts. Repeating a successful mesh or motion check yourself replaces the revision. If the target or design changed, confirm the intended project, repeat checks and present the new revision for approval. Never carry an earlier approval forward or ask the maker to copy IDs.
+## Review before slicing
+
+For a new print design, revision or requested review, present the checked Blender design after all required checks pass. Show the instance (PID), file, scene and revision from the latest `review`. Identify the parts, dimensions, assumptions, check results and unresolved risks. Describe planned walls as estimates until the sliced paths are verified.
+
+Ask the maker to approve slicing this exact design and stop. A request to prepare files if checks pass does not approve an unseen design. Do not start any slice before approval, including background tests. With Studio configured, calling `export_stl` starts a test slice.
+
+If the maker requests changes, inspect the intended project and parts, make the revision and repeat the mesh and required motion checks. If the revision creates a new collection, identify which version replaces the original and check only the revised assembly with its obstacles. Return to review. Never carry approval across a change of target, parts or revision.
+
+After approval, export only the reviewed parts. Give `export_stl` the matching job and pass its exact `review.revision` as `approved_revision`. The server rechecks the live parts. Repeating a successful mesh or motion check yourself replaces the revision and requires fresh review. If the live design changed, inspect, recheck and present it again. Never ask the maker to copy IDs. Approval to slice never authorizes printing.
 
 Supply the passing job and a new folder name such as `bracket_01`, without a path. Returned paths are relative to the configured output root. Only link to a local file if you know its actual location.
 
-Lead with `studio_project.path` and tell the maker the 3MF is an editable project. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created. Never skip an obstacle, shorten the test or bypass a refused export.
+After slicing, lead with `studio_project.path` for the maker to preview the editable 3MF. Confirm Arachne from the saved settings and report the required wall checks from the final slice for each part. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created. Never skip an obstacle, shorten the test or bypass a refused export.
 
 ## Review the print pose
 
