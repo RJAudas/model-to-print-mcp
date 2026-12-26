@@ -127,11 +127,13 @@ async def export(root, profiles, name, widths, *, rear=False):
             assert json.loads(archive.read(SETTINGS))["filament_colour"] == ["#F47732", "#155D72"]
             assert not any(n.endswith(".gcode") for n in archive.namelist())
             for i, plate in enumerate(PLATES, 1):
-                with archive.open(f"Metadata/plate_no_light_{i}.png") as stream:
-                    with Image.open(stream) as image:
-                        rgb = tuple(bytes.fromhex(plate["color"][1:]))
-                        colors = image.getcolors(image.width * image.height)
-                        assert any(pixel[:3] == rgb and pixel[3] for _, pixel in colors)
+                with (
+                    archive.open(f"Metadata/plate_no_light_{i}.png") as stream,
+                    Image.open(stream) as image,
+                ):
+                    rgb = tuple(bytes.fromhex(plate["color"][1:]))
+                    colors = image.getcolors(image.width * image.height)
+                    assert any(pixel[:3] == rgb and pixel[3] for _, pixel in colors)
             (draft,) = (work / "attempts").glob("*-draft")
             with ZipFile(draft / "draft.3mf") as original:
                 for entry in original.namelist():

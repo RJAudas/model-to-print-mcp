@@ -7,12 +7,12 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StringConstraints
 
+from . import plates
 from .evidence import respond
 from .lab import LazyLab, connect
 from .standalone import check_slice
 from .validation.session import Session
 from .validation.walls import Bends
-from .plates import ColorPlates
 
 Part = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
 Result = Annotated[CallToolResult, dict[str, object]]
@@ -233,7 +233,7 @@ async def export_stl(
     wall_bends: dict[Part, Bends] | None = None,
     approved_revision: ID | None = None,
     preview: bool = False,
-    color_plates: ColorPlates | None = None,
+    color_plates: plates.ColorPlates | None = None,
 ) -> Result:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
