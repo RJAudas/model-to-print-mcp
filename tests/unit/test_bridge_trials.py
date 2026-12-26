@@ -317,6 +317,28 @@ def test_unresolved_z_hop_does_not_supply_support(sample, monkeypatch, returns):
         assert "extrusion" in result["reason"]
 
 
+@pytest.mark.parametrize("reset", ["G92 E0", "G92 X16", "G92 Y20"])
+def test_position_resets_cannot_shorten_the_measured_span(sample, monkeypatch, reset):
+    def offset(count, folder, result, files):
+        change(folder, "G1 X17.8 E.3", f"{reset}\nG1 X14.5\nG1 X17.8 E.3")
+
+    result = run_case(sample, monkeypatch, [4], offset)
+    if reset == "G92 E0":
+        assert result["selected_walls"] == 3
+    else:
+        assert "position reset" in result["reason"]
+
+
+@pytest.mark.parametrize("option", ["bed_type", "print_sequence"])
+def test_peer_plate_settings_must_match_the_project(sample, monkeypatch, option):
+    def peer_change(count, folder, result, files):
+        root = ET.fromstring(files[MODEL])
+        ET.SubElement(root.findall("plate")[1], "metadata", key=option, value="changed")
+        files[MODEL] = ET.tostring(root)
+
+    assert "settings" in run_case(sample, monkeypatch, [4], peer_change)["reason"]
+
+
 def test_disconnected_new_bridge_on_selected_layer(sample, monkeypatch):
     def extra(count, folder, result, files):
         if count == 4:

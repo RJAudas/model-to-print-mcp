@@ -76,12 +76,14 @@ def deposits(lines):
                 run = None
             elif cmd in {"G0", "G1", "G2", "G3", "G92"}:
                 args = {k: float(v) for k, v in NUMBER.findall(code)}
+                if cmd == "G92" and {"X", "Y", "Z"} & args.keys():
+                    raise ValueError("Cannot measure spans across a position reset.")
                 if not args:
                     continue
                 start = point
                 point = args.get("X", start[0]), args.get("Y", start[1])
                 if index and "Z" in args:
-                    actual_z = args["Z"] if absolute_xy and cmd != "G92" else math.nan
+                    actual_z = args["Z"] if absolute_xy else math.nan
                 if not absolute_xy and {"X", "Y"} & args.keys():
                     point = (None, None)
                 if (

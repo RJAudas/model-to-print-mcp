@@ -44,14 +44,17 @@ def read_project(archive, *, editable):
 
     parts = {}
     for plate in root.findall("plate"):
-        number = identity(plate)["plater_id"]
+        metadata = identity(plate)
+        number = metadata["plater_id"]
+        # Studio fills the verified G-code link on the sliced copy only.
+        metadata.pop("gcode_file", None)
         for instance in plate.findall("model_instance"):
             link = identity(instance)
             obj, volumes = objects.pop(link["object_id"])
             name = obj["name"]
             if not name or name in parts:
                 raise ValueError("Use unique names across plates to preserve the bend mapping.")
-            parts[name] = (number, link["identify_id"], obj, volumes)
+            parts[name] = (number, link["identify_id"], obj, volumes, metadata)
     if objects or len(parts) != len(instances):
         raise ValueError("Check object and plate assignments.")
     return settings, parts
@@ -62,7 +65,7 @@ def baseline(project, review):
         settings, parts = read_project(archive, editable=True)
     if review.part not in parts:
         raise ValueError("No matching part in project.")
-    plate, label, obj, _ = parts[review.part]
+    plate, label, obj, _, _ = parts[review.part]
     if obj.get("wall_loops", settings["wall_loops"]) != "3":
         raise ValueError("Start with three effective walls on the selected part.")
     filaments = settings["filament_settings_id"]
