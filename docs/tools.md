@@ -51,6 +51,8 @@ Give both directions in one call. Samples run from `-reverse_mm` through zero to
 
 For a new slide with no specified travel, pass the generator's `full_travel` fields together. On the default slide these are `axis="X", reverse_mm=5, travel_mm=21`. The carriage stays entirely over the rail across the 26 mm span. A 1 mm step checks 27 positions. For an explicit 16 mm positive X request, leave `reverse_mm` at zero and check 17 positions instead.
 
+For a [dimensioned section and motion scrubber](fit-review.md), include `fit_review={}` in that same call. This also checks removal and insertion and measures sideways and lift play from the assembled pose. The exit side and step become part of the required sweep. All probes count toward the 512 comparisons.
+
 Temporary copies use exact Boolean intersections. Every sample returns the volume in mm³ by obstacle ID. The first volume above 0.0001 mm³ blocks the job. The peak is the largest individual pair overlap. An inconclusive result also blocks export. Inspect the first blocked position, even when both ends clear. Contact can have zero overlap.
 
 The generated carriage must be checked against its matching rail. For existing objects, the server learns that motion is required when a motion request is made. Specify every relevant obstacle. The server cannot infer movement from an arbitrary mesh or check an unlisted obstacle.
