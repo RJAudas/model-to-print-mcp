@@ -50,7 +50,20 @@ Use `create_dovetail_slide` only for a new dovetail matching the generator's pro
 
 ## Finish safely
 
-On a failed or incomplete test, name the affected parts, show the measurement and explain what to recheck. A failed sweep or a mismatch with the recorded motion invalidates the earlier pass. Schema errors leave the job untouched. Resolve errors before asking for approval. After edits, inspect again and repeat all required checks with the original obstacles, both travel extents and step. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
+On a failed or incomplete test, make the reply usable in a fresh session. Name the affected parts or batch, location and measurement. Say what remains unknown. Explain which check comes next and why. Report mixed findings separately.
+
+| Evidence | Next check |
+| --- | --- |
+| Geometric interference | At `first_blocked_mm` on the failing path, identify the blocking obstacle and its `overlap_mm3` at that sample. Explain how a specific revision would clear the path while preserving function, even if both ends clear. |
+| `Wall continuity interrupted` | Identify the interrupted extrusion and the bend's plate, part, layer and plate XY. For a first-layer failure inspect both wall paths, seam and line width before considering a different permitted print pose. Account for any rear seam already tried. Keep the specified clearance. |
+| Inadequate evidence (`inconclusive_mm` or `Wall continuity unverified`) | Check the solids at the uncertain offset or match the part, section, bend marks and path labels to the slice. Resolve missing evidence before trying a seam or geometry change. |
+| Invalid slice (rejected, stale or incomplete Studio output) | Stop. Report the failed stage and code when available. Check settings and output. Require a fresh matching slice for wall checks. |
+
+State the maker's requirements and limits on changes. Preserve supplied clearances (value and per-side or total basis), unrelated gaps and required bends. List rejected poses and reasons. Never retry a rejected pose. If a critical constraint is missing, clarify it before acting.
+
+If motion was required, include the original sweep in the reply even after a slice failure. After edits, inspect again and repeat all required checks, including mesh and motion where applicable. Use one sweep with the same mover, every fixed obstacle including non-exported stops, signed axis, both travel extents and step. Keep any required exit side and interval.
+
+A failed sweep or a mismatch with the recorded motion invalidates the earlier pass. Schema errors leave the job untouched. Resolve errors before asking for approval. After an uncertain write, inspect the actual scene and output folder before considering another change. Never replay the write automatically.
 
 Before calling `export_stl`, identify load directions, seams, required presentation faces and support access for every part, including existing meshes. Map part IDs to world axes. Supply `load_axes` to keep a known force in the layer plane. Supply `profile_axes` for a known straight extrusion, for example `{"203":"X"}`. Supply signed `build_axes` for a deliberately chosen pose, such as Z for a flat relief. The server compares six faces and prioritizes continuous sections through recognized shoulders. Review each decision, especially on tall or complex parts.
 
