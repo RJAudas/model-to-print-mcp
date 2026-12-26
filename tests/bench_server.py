@@ -37,7 +37,9 @@ class Pinned:
 
 @asynccontextmanager
 async def pinned():
-    async with lab.connect() as connection:
+    # Keep this fixture's lock files private without redirecting the Studio queue.
+    root = Path(os.environ["MODEL_TO_PRINT_STATE"]) / "leases"
+    async with lab.connect(lease_root=root) as connection:
         yield Pinned(connection)
 
 
