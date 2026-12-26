@@ -62,7 +62,7 @@ def prepare(profile, *, coupon=False):
 SETTINGS = "Metadata/project_settings.config"
 
 
-def _project_settings(archive, coupon, rear_seam):
+def _project_settings(archive, coupon, rear_seam, object_walls):
     config = json.loads(archive.read(SETTINGS))
     changes = _settings(config, coupon)
     if rear_seam:
@@ -92,14 +92,28 @@ def _project_settings(archive, coupon, rear_seam):
     ):
         if name.endswith(".xml") and name not in archive.namelist():
             continue
-        for node in ET.fromstring(archive.read(name)).iter(tag):
+        root = ET.fromstring(archive.read(name))
+        approved = set()
+        if object_walls and tag == "metadata":
+            # A color job can request extra loops on a specific object. Never
+            # exempt volume, layer, or unrelated overrides from conflict checks.
+            for obj in root.findall("object"):
+                label = obj.find("metadata[@key='name']")
+                count = object_walls.get(label.get("value")) if label is not None else None
+                if count and count >= int(changes["wall_loops"]):
+                    for node in obj.findall("metadata[@key='wall_loops']"):
+                        if node.get("value") == str(count):
+                            approved.add(node)
+        for node in root.iter(tag):
+            if node in approved:
+                continue
             key = node.get(attr)
             if key in changes and node.get("value", node.text) != changes[key]:
                 raise ValueError(f"Conflicting local override for {key}. Review it in Studio.")
     return config
 
 
-def prepare_project(source, destination, *, coupon=False, rear_seam=False):
+def prepare_project(source, destination, *, coupon=False, rear_seam=False, object_walls=None):
     """Record explicit project overrides after the slicer's final 3MF export."""
     if destination.suffix.lower() != ".3mf":
         raise ValueError("Use a new .3mf destination.")
@@ -111,7 +125,7 @@ def prepare_project(source, destination, *, coupon=False, rear_seam=False):
             raise ValueError("Use an editable project without duplicates or embedded G-code.")
         if not ET.fromstring(archive.read("3D/3dmodel.model")).findall("{*}build/{*}item"):
             raise ValueError("Expected editable parts.")
-        config = _project_settings(archive, coupon, rear_seam)
+        config = _project_settings(archive, coupon, rear_seam, object_walls)
         payload = json.dumps(config, indent=2, ensure_ascii=False).encode()
         with ZipFile(destination, "x") as output:
             for entry in archive.infolist():
