@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
+from pydantic import ValidationError
 from wall_case import companion, gcode, project, tapered_entry
 
 from model_to_print_mcp.evidence import Evidence, current
@@ -50,6 +51,40 @@ def test_taper_displaces_only_mark_entry_despite_continuous_paths(tmp_path):
     assert report["automatic_checks"] == 7 and report["requested_checks"] == 3
     with pytest.raises(SliceError, match=r"angle, layer 4, Z 0.8.*mark 1.*unverified.*section"):
         verify_walls(p, tmp_path, {"angle": [FILLET]})
+
+
+def test_replay_of_saved_marks_uses_the_same_checks(tmp_path):
+    p = tapered_entry(tmp_path, 4.6)
+    partial = FILLET.model_copy(update={"z_range_mm": (0, 0.6)})
+    assert verify_walls(p, tmp_path, {"angle": [partial.model_dump(mode="json")]}) == verify_walls(
+        p, tmp_path, {"angle": [partial]}
+    )
+    with pytest.raises(SliceError, match="layer 4.*mark 1.*unverified"):
+        verify_walls(p, tmp_path, {"angle": [FILLET.model_dump(mode="json")]})
+    with pytest.raises(ValidationError):
+        verify_walls(p, tmp_path, {"angle": [{"corner": [3, 3]}]})
+
+
+@pytest.mark.parametrize("fragment", [False, True])
+def test_inherited_outer_label_cannot_identify_ambiguous_paths(tmp_path, fragment):
+    p = project(tmp_path)
+    blocks = gcode().split("; CHANGE_LAYER")
+    # End the first layer with a labeled outer wall, so Studio's placement
+    # parser carries its label into the next layer of the same object.
+    first = blocks[1].split("; FEATURE: Bridge")[0]
+    intro, outer = first.split("; FEATURE: Outer wall")
+    outer, inner = outer.split("; FEATURE: Inner wall")
+    blocks[1] = intro + "; FEATURE: Inner wall" + inner + "; FEATURE: Outer wall" + outer
+    if fragment:
+        blocks[2] = (
+            blocks[2].split("; FEATURE: Outer wall")[0] + "G1 X14.21 Y22.8\nG1 X14.19 E.01\n"
+        )
+    else:
+        blocks[2] = re.sub(r"; FEATURE: (Outer|Inner) wall\n", "", blocks[2])
+    (tmp_path / "plate_1.gcode").write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    with pytest.raises(SliceError, match="layer 2.*unverified"):
+        verify_walls(p, tmp_path)
 
 
 def test_every_failed_turn_survives_managed_refusal(tmp_path, monkeypatch):

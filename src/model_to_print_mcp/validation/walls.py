@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Literal
 from xml.etree.ElementTree import ParseError
@@ -41,7 +42,9 @@ Bends = Annotated[list[WallBend], Field(min_length=1, max_length=64)]
 
 def requests(part, bends, diameter):
     result = []
-    for mark in bends:
+    for item in bends:
+        # Saved MCP requests contain the same marks serialized as JSON.
+        mark = WallBend.model_validate(item)
         lo, hi = mark.z_range_mm or (0, part.height)
         if not 0 <= lo < hi <= part.height + 0.001:
             raise ValueError(f"Invalid bend height range on {part.name}.")
@@ -90,15 +93,26 @@ def check_turn(bend, runs, segments, diameter):
     if isinstance(bend, Unmeasurable):
         return bend.reason, False
     if not runs:
-        # Studio may omit repeated outer tags on single-wall layers. Local
-        # extrusion with no inner wall is a failure, never proof of continuity.
-        if any(any(gate_hits((complex(*a), complex(*b)), bend, diameter)) for a, b, _ in segments):
-            return "missing continuous inner wall", True
-        return "missing wall paths at this turn", False
+        # Studio can omit repeated outer tags on a thin single-wall part.
+        # Only diagnose a missing inner wall for one connected outer trace
+        # spanning the turn and returning to its seam. Never use it to pass.
+        if segments and all(a[1] == b[0] for a, b in pairwise(segments)):
+            trace = [complex(*segments[0][0]), *(complex(*b) for _, b, _ in segments)]
+            if abs(trace[-1] - trace[0]) <= diameter and all(gate_hits(trace, bend, diameter)):
+                return "missing continuous inner wall", True
+        return "missing wall paths or ambiguous wall labels at this turn", False
     problem = continuous(bend, runs, diameter)
-    if problem and not any(any(gate_hits(run, bend, diameter)) for _, run in runs):
-        return "missing wall paths at this turn", False
-    return problem, bool(problem)
+    if not problem:
+        return None, False
+    # A path elsewhere on the same layer is not evidence at this turn.
+    entry = exit_seen = False
+    for _, run in runs:
+        before, turn, after = gate_hits(run, bend, diameter)
+        entry |= bool(before)
+        exit_seen |= bool(after)
+        if turn or (entry and exit_seen):
+            return problem, True
+    return "missing wall paths at this turn", False
 
 
 def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
