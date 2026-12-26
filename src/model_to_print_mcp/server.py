@@ -8,6 +8,7 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StringConstraints
 
 from .evidence import respond
+from .fit import FitReview
 from .lab import LazyLab, connect
 from .standalone import check_slice
 from .validation.session import Session
@@ -180,6 +181,7 @@ async def sample_linear_motion(
     step_mm: Distance = 1,
     reverse_mm: Annotated[float, Field(ge=0, le=10000, allow_inf_nan=False)] = 0,
     preview: bool = False,
+    fit_review: FitReview | None = None,
 ) -> Result:
     """Test straight travel for a mesh job using a signed world axis and mm.
 
@@ -198,6 +200,16 @@ async def sample_linear_motion(
     review. Each pass replaces the review revision. If review was requested,
     present only the final passing revision and use it directly after approval.
     Set preview for the tested position. A blocked sweep shows the first overlap.
+
+    For a dimensioned section, motion scrubber or fit probes, add fit_review={}.
+    Include nominal_gap_mm only for a known design gap per side. From the assembled
+    pose, removal clears all obstacles along the reverse axis (exit_side="forward"
+    for the other end). Insertion reads the same positions back. exit_step_mm
+    defaults to step_mm. Repeat that exit side and step on rechecks. Sideways
+    probes and lift (Z, or Y for Z travel) share the 512 budget. Link the private
+    fit_review.page from this result. Show the assembly and revision. Take approval
+    or changes in this chat only for that displayed job and revision. Clarify any
+    ambiguity. For changes, confirm the target and parts, recheck and review anew.
     """
     service = session(ctx)
     async with service.serial():
@@ -212,6 +224,7 @@ async def sample_linear_motion(
                 travel_mm=travel_mm,
                 step_mm=step_mm,
                 reverse_mm=reverse_mm,
+                fit_review=fit_review,
             ),
             preview,
             job_id,

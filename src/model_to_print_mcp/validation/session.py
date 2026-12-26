@@ -14,6 +14,9 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from ..evidence import History, current
+from ..fit import measure as measure_fit
+from ..fit import plan as plan_probes
+from ..fit_review import fit_review_page
 from ..settings import setting, state_directory
 from ..slice_queue import cancelled, check_cancelled
 
@@ -197,7 +200,7 @@ class Session:
             )
         ]
 
-    def remember(self, job, parts, request):
+    def remember(self, job, parts, request, *, exit_path=None, confirmed=False):
         """Persist requirements, never passing reports. Re-inspection cannot erase them."""
         moving = request["moving"]
         fixed = request["fixed"]
@@ -205,10 +208,18 @@ class Session:
         # Original one-way journals have no reverse extent. Keep their exact format.
         if request.get("reverse_mm"):
             motion["reverse_mm"] = request["reverse_mm"]
-        for prev in self.required(job):
+        overlapping = self.required(job)
+        for prev in overlapping:
             original = prev["motion"]
+            if "exit" in original:
+                require(
+                    exit_path == original["exit"],
+                    f"Repeat fit_review with exit_side={original['exit']['side']} and "
+                    f"exit_step_mm={original['exit']['step_mm']}.",
+                )
+                confirmed = True
             require(
-                motion == original
+                motion == {k: v for k, v in original.items() if k != "exit"}
                 and self.matches(parts[moving], prev["moving"])
                 and all(any(self.matches(parts[k], m) for k in fixed) for m in prev["fixed"]),
                 "Repeat the original motion with the same mover and every recorded obstacle "
@@ -217,6 +228,9 @@ class Session:
                 "The prior pass is invalid. Complete the required sweep before asking for "
                 "approval. A new mesh check does not reset this requirement.",
             )
+        # Only add a new exit path once its geometry-dependent work budget is known.
+        if confirmed:
+            motion["exit"] = exit_path
         entry = {
             "exports": [self.marker(p) for p in job["parts"].values()],
             "motion": motion,
@@ -226,7 +240,6 @@ class Session:
         }
         path = self.journal()
         old = self.entries()
-        overlapping = self.required(job)
         # Retain required tests for all objects even if a retry exports a subset.
         for item in overlapping:
             for obj in item["exports"]:
@@ -239,9 +252,12 @@ class Session:
         tmp.replace(path)
         return entry["run"]
 
-    async def sample(self, job_id, **request):
+    async def sample(self, job_id, *, fit_review=None, **request):
         job = self.job(job_id)
         job["motion"] = None
+        if fit_review is not None and (evidence := current.get()):
+            # A failed diagnostic cannot offer the revision it just invalidated.
+            evidence.source.pop("revision", None)
         moving = request["moving"]
         fixed = request["fixed"]
         participants = [moving, *fixed]
@@ -265,9 +281,15 @@ class Session:
         known = {p["id"]: p for p in self.scene["objects"]}
         known.update(job["parts"])
         require(all(k in known for k in participants), "Inspect again to identify every obstacle.")
-        run = self.remember(job, known, request)
-        current = await self.request("check", ids=participants)
-        parts = current["parts"]
+        exit_path = None
+        if fit_review is not None:
+            exit_path = {
+                "side": fit_review.exit_side,
+                "step_mm": fit_review.exit_step_mm or request["step_mm"],
+            }
+        run = self.remember(job, known, request, exit_path=exit_path)
+        checked = await self.request("check", ids=participants)
+        parts = checked["parts"]
         valid_report(parts, participants)
         for p in job["parts"].values():
             if p["slide"]:
@@ -286,13 +308,16 @@ class Session:
             "Part identity changed. Inspect again.",
         )
         require(
-            current["passed"] is True and all(p["passed"] for p in parts.values()),
+            checked["passed"] is True and all(p["passed"] for p in parts.values()),
             "Invalid solid in motion request.",
         )
         require(
             all(parts[k]["fingerprint"] == v["fingerprint"] for k, v in job["parts"].items()),
             "Parts changed. Run check_mesh again.",
         )
+        if fit_review is not None:
+            request["probes"] = plan_probes(fit_review, request, parts, count)
+            run = self.remember(job, parts, request, exit_path=exit_path, confirmed=True)
         result = await self.request("motion", expected=fingerprints(parts), **request)
         samples = result["samples"]
         valid_report(result["parts"], participants)
@@ -322,8 +347,21 @@ class Session:
                 clear and not result["inconclusive_mm"] and result["first_blocked_mm"] is None,
                 "Invalid motion summary.",
             )
+        if fit_review is not None:
+            report = measure_fit(
+                fit_review,
+                request["probes"],
+                result.pop("probe_samples", None),
+                samples[backward],
+                fixed,
+            )
+            report["passed"] = result["passed"] = result["passed"] is True and report["passed"]
+            result["fit_review"] = report
+        if result["passed"] is True:
             job["motion"] = {"run": run, "fingerprints": fingerprints(parts)}
-            return dict(result, job_id=job_id, review=self.new_review(job))
+            result = dict(result, review=self.new_review(job))
+        if fit_review is not None:
+            fit_review_page(self, job_id, result, moving, fixed, fit_review.section_mm)
         return dict(result, job_id=job_id)
 
     @contextmanager
