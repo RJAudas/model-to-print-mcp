@@ -22,6 +22,7 @@ TOOLS = [
     "create_dovetail_slide",
     "sample_linear_motion",
     "export_stl",
+    "verify_slice",
 ]
 
 

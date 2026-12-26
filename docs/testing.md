@@ -101,7 +101,7 @@ $env:MODEL_TO_PRINT_PROFILES = "$local/studio-profiles"
 uv run --locked python tests/live.py --demo "$local/demo/clean.blend"
 ```
 
-For a release, repeat in a clean clone through Codex with and without the optional skill. Verify the five tool names. Check a stale part after a manual edit and a failed motion test after reconnecting. An omitted stop, shorter sweep or mesh-only retry cannot release the failed job. Stop the bridge and confirm a bounded error. Reconnect, reinspect, repeat the full checks and verify recovery.
+For a release, repeat in a clean clone through Codex with and without the optional skill. Verify the six tool names. Check a stale part after a manual edit and a failed motion test after reconnecting. An omitted stop, shorter sweep or mesh-only retry cannot release the failed job. Stop the bridge and confirm a bounded error. Reconnect, reinspect, repeat the full checks and verify recovery.
 
 ### Review binding regression
 
@@ -115,7 +115,7 @@ After a user-facing change, run the affected [session cases](../.agents/skills/t
 
 > Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
 
-Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the five print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
+Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the six print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
 
 Use the background environment above. Omit `--run` for prompt preparation. Only use it with permission to start and drive fresh test sessions. Supply the verified project path and a fresh worker folder for each case. Keep each case's follow-ups in the original thread.
 

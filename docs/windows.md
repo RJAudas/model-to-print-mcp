@@ -1,5 +1,7 @@
 # Windows setup
 
+**Checking existing files only?** Install Python 3.12 and uv, then run `uv sync --locked --python 3.12` in the checkout. Use the [example configuration](../examples/config.example.toml) with `enabled_tools = ["verify_slice"]` and only `MODEL_TO_PRINT_INPUT` in the environment section. Set it to a dedicated directory of [trusted inputs](tools.md#verify-an-existing-slice). You can skip the Blender, Lab and Studio setup below.
+
 For automated checks use the [background workers](testing.md#background-integration-checks). They load the pinned add-on in a disposable process and need no interactive profile. The desktop setup below is for connecting a maker's own project.
 
 On Windows, automated Studio jobs and background workers run at reduced priority on private, noninteractive desktops. The launcher never switches the visible desktop. The per-user queue under `~/.model-to-print-queue` allows one automated Studio job across server processes, including all its slice attempts. A queued job waits up to 80 seconds before the 100-second slicing budget begins. Use a client timeout of at least 240 seconds for these jobs. If background startup fails, inspect the local logs and leave the check blocked. Never retry through the user interface.
@@ -58,6 +60,7 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 | Setting | Local value |
 | --- | --- |
 | `command` | `$printRepo/.venv/Scripts/model-to-print-mcp.exe` |
+| `MODEL_TO_PRINT_INPUT` | Optional absolute local directory for existing files, such as `$local/trusted-slices`. |
 | `BLENDER_LAB_EXE` | `$local/labenv/Scripts/blender-mcp.exe` |
 | `BLENDER_MCP_PORT` | The add-on port, here `49876`. The child uses 127.0.0.1. |
 | `MODEL_TO_PRINT_OUTPUT` | An absolute local folder for verified batches, such as `$local/exports`. |
@@ -65,9 +68,9 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 | `MODEL_TO_PRINT_STUDIO` | Absolute path to the trusted Studio executable used above. |
 | `MODEL_TO_PRINT_PROFILES` | The local directory containing resolved machine, process and filament JSON files. |
 
-Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/model-to-print` to `$local/demo/.agents/skills/model-to-print`. Open a new local Codex session there. Confirm the five tools listed in the [README](../README.md).
+Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/model-to-print` to `$local/demo/.agents/skills/model-to-print`. Open a new local Codex session there. Confirm the enabled tools listed in the [README](../README.md).
 
-For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all five tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. The bridge connects to one Blender instance. Switching window focus does not redirect it.
+For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all five Blender tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. The bridge connects to one Blender instance. Switching window focus does not redirect it.
 
 ## Updating an existing installation
 
@@ -81,7 +84,7 @@ For an installation of the former Blender Print MCP, keep the same output and st
 | Workflow skill | `blender-print` | `model-to-print` |
 | Print settings | `BLENDER_PRINT_*` | `MODEL_TO_PRINT_*` |
 
-Update the command and both configuration headings together using [the example](../examples/config.example.toml). Replace the old skill copy and open a fresh session. The five tool names and the Blender-specific `BLENDER_LAB_EXE` and `BLENDER_MCP_PORT` settings are unchanged.
+Update the command and both configuration headings together using [the example](../examples/config.example.toml). Replace the old skill copy and open a fresh session. Add `verify_slice` to the enabled list for existing files. The five Blender tool names and the Blender-specific `BLENDER_LAB_EXE` and `BLENDER_MCP_PORT` settings are unchanged.
 
 The server accepts the previous environment variable names for output, state, Studio and profiles. Conflicting values cause an error. If you used the previous default state folder, the server continues using it. If both default folders exist, select the active journal using `MODEL_TO_PRINT_STATE`. Keep failed motion checks attached to their original scene.
 
@@ -93,8 +96,8 @@ Stop the bridge in the add-on settings, exit the demo session and close the test
 
 ## Troubleshooting
 
-- **No tools.** Check project trust, both executable paths, port, dependency lock and the enabled list. A changed Lab tool schema requires a matched pair and a new read-only probe.
-- **Bridge unreachable.** Check online access, manual start, port and active instance. Verify that the bridge is actually responding. Do not expose the port to the network.
+- **No tools.** Check project trust, the print server executable, dependency lock and enabled list.
+- **Bridge unreachable.** Lab starts on demand. Check the pinned Lab executable and add-on versions, online access, manual start, port and active instance. A changed Lab tool schema requires a matched pair and a new read-only probe. Verify that the bridge is actually responding. Do not expose the port to the network.
 - **Stale or missing job.** Inspect again, choose the correct IDs and repeat all requested checks. Include all original stops. After an unknown write, inspect the scene and output before any further change.
 - **Unsupported units.** Use a copy prepared at one Blender unit per millimeter. Changing the display label alone does not convert geometry.
 - **Output collision.** Choose a fresh simple folder name. No overwrite switch exists.

@@ -5,7 +5,7 @@ description: Use Model to Print MCP for printable Blender parts, motion checks, 
 
 # Model to Print
 
-Start from the requested result and the available input. For a live Blender model, use the five MCP tools below. For an existing trusted 3MF and its matching Studio slice, use the offline wall verifier described at the end. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
+Start from the requested result and the available input. For a live Blender model, use the five MCP tools below. For an existing trusted 3MF and its matching Studio slice, use `verify_slice` directly. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
 
 Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
 
@@ -17,7 +17,7 @@ For a manual test request, give the maker an editable, everyday prompt and a sep
 
 ## Establish the target
 
-Call `inspect_scene` first. Match the connected file, scene, objects and selection to the request. A valid target can still be the wrong project. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
+For live Blender work, call `inspect_scene` first. Match the connected file, scene, objects and selection to the request. A valid target can still be the wrong project. Resolve ambiguous roles before changing a model. The supported editing setup is a saved metric scene in Object Mode, with one Blender unit per millimeter. Explain a mismatch without rescaling the project.
 
 Use `objects[].dimensions_mm` for the evaluated mesh's overall world X, Y and Z extents. Use the live measurement when sizing a mating part. Names, earlier exports and notes can be stale. A missing value or an internal clearance needs different evidence.
 
@@ -64,4 +64,6 @@ For critical locations, especially external turns, shallow turns and broad fille
 
 Use print XY in mm from the oriented object's minimum XY before plate arrangement. Trace the boundary in order with material on the indicated side. Place the end points about three nozzle diameters from the turn. Omit the height interval for the full part. Keep required marks on retries, adjusting them for geometry or orientation edits. If the server reports an interruption, identify the plate, part, layer and XY. Inspect that layer and revise the seam, section or pose. Confirm any automatic rear seam suits the design. An unverified critical bend blocks a print-ready claim.
 
-The configured server records desktop overrides and re-slices the editable copy in the background. For other trusted unsliced Bambu projects or a later rewrite, run `python -m model_to_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. For an existing matching slice use `python -m model_to_print_mcp.validation.walls checked.3mf slice-folder`. Saved keys and CLI results leave the visible Studio dropdown unverified. Leave that observation to the maker unless they explicitly ask for desktop interaction.
+For existing files, give `verify_slice` the editable project and original Studio slice folder relative to the configured input directory. The folder needs the matching sliced 3MF, report and plate G-code. Key optional `wall_bends` by Studio name. Report each plate and part and distinguish tested bends from untested regions. Leave files unchanged. This check cannot clear a live job or authorize a slice. The offline command `python -m model_to_print_mcp.validation.walls checked.3mf slice-folder` is also available for trusted files.
+
+During live export the configured server records desktop overrides and re-slices the editable copy in the background. For other trusted unsliced Bambu projects or a later rewrite, run `python -m model_to_print_mcp.process assembled.3mf checked.3mf` after the last export. Use `--coupon` only for the full-size reference plate. Saved keys and CLI results leave the visible Studio dropdown unverified. Leave that observation to the maker unless they explicitly ask for desktop interaction.

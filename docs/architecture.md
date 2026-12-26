@@ -8,7 +8,7 @@ For example, a 6 mm hole in a mesh may be a ring of vertices. A CAD part might d
 
 ## Target design
 
-The diagram shows intended responsibilities. CAD and independent file-based MCP entry points are planned.
+The diagram shows intended responsibilities. Checking an existing slice is available today. CAD and direct mesh intake are planned.
 
 ```mermaid
 flowchart TD
@@ -18,12 +18,12 @@ flowchart TD
     job -.-> cad["Native CAD editing (future)"]
     mesh --> copy["Print copy in millimeters"]
     cad -.-> copy
-    job -.-> files["Existing print files (future MCP inputs)"]
+    server --> files["Existing project and Studio slice"]
     files -.-> copy
     copy --> checks["Mesh checks and orientation"]
     checks --> slicer["Slicer adapter"]
     slicer --> paths["Layer and extrusion paths"]
-    files -.-> paths
+    files --> paths
     paths --> walls["Wall continuity checks"]
     walls --> report["Job report and verified outputs"]
 ```
@@ -44,7 +44,8 @@ A change to a part or obstacle invalidates affected design checks. A pose change
 
 ## What exists today
 
-- [The server](../src/model_to_print_mcp/server.py) exposes five Blender-backed tools. It starts the private [Lab connection](../src/model_to_print_mcp/lab.py) at startup. The [Blender code](../src/model_to_print_mcp/blender/core.py) performs scene edits, solid checks, collision queries and mesh export.
+- [The server](../src/model_to_print_mcp/server.py) starts without Lab. The five Blender tools share one live session and start the private [Lab connection](../src/model_to_print_mcp/lab.py) on demand. The [Blender code](../src/model_to_print_mcp/blender/core.py) performs scene edits, solid checks, collision queries and mesh export.
+- [`verify_slice`](tools.md#verify-an-existing-slice) checks files under a configured input directory through the same wall verifier. It bypasses live session state and never launches a slicer.
 - [Session policy](../src/model_to_print_mcp/validation/session.py) tracks jobs and motion requirements. It still uses Blender object IDs and scene fingerprints and calls Studio directly during export.
 - [Orientation](../src/model_to_print_mcp/validation/orientation.py) works on staged meshes. [Studio](../src/model_to_print_mcp/studio.py) builds and reopens projects. [The wall verifier](../src/model_to_print_mcp/validation/walls.py) reads a Studio project and matching slice. The [bend tests](../src/model_to_print_mcp/validation/bends.py) operate on contours and extrusion paths.
 - The [offline commands](print-orientation.md) prepare process settings and check existing Studio slices without a live modeling application. The current MCP interface has no standalone slicing tool and no CAD adapter.

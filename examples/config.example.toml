@@ -2,11 +2,13 @@
 # Use absolute local paths. Keep the real configuration outside source control.
 [mcp_servers.model_to_print]
 command = 'C:\demo\model-to-print-mcp\.venv\Scripts\model-to-print-mcp.exe'
-enabled_tools = ["inspect_scene", "create_dovetail_slide", "check_mesh", "sample_linear_motion", "export_stl"]
+enabled_tools = ["inspect_scene", "create_dovetail_slide", "check_mesh", "sample_linear_motion", "export_stl", "verify_slice"]
 startup_timeout_sec = 30
 tool_timeout_sec = 240
 
 [mcp_servers.model_to_print.env]
+# Optional. For file checks alone, enable only verify_slice and omit the settings below this one.
+MODEL_TO_PRINT_INPUT = 'C:\demo\trusted-slices'
 BLENDER_LAB_EXE = 'C:\demo\labenv\Scripts\blender-mcp.exe'
 BLENDER_MCP_PORT = '49876'
 MODEL_TO_PRINT_OUTPUT = 'C:\demo\exports'

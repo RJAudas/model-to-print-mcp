@@ -1,6 +1,31 @@
 # Model to Print MCP tools
 
-All five tools currently use the Blender integration. See [the architecture](architecture.md) for the proposed CAD and independent print workflows. The [standalone checks](print-orientation.md) run as local Python commands.
+The server advertises five live Blender tools and one read-only file check. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. The file check remains available. A missing input directory affects only the file check.
+
+## Verify an existing slice
+
+`verify_slice(project, slice_folder, wall_bends=None)` reads a trusted editable 3MF and the original [Studio slice folder](print-orientation.md#check-a-local-studio-slice). Set `MODEL_TO_PRINT_INPUT` to an existing absolute, private local directory. Give relative names under it, using `/` between folders or `.` for the root. Keep the inputs unchanged during the check. Links, junctions, parent traversal and device names are refused.
+
+For example, with `angle.3mf` beside a folder named `run`, send the following arguments. The optional mark identifies an additional critical turn by **Studio object name**. Coordinates are millimeters in print XY from the part's lower bounds. A mark applies on every plate containing that name. Omit `z_range_mm` to check the whole height.
+
+```json
+{
+  "project": "angle.3mf",
+  "slice_folder": "run",
+  "wall_bends": {
+    "angle": [
+      {"before": [4.2, 3], "corner": [3, 3], "after": [3, 4.2],
+       "material_side": "left", "z_range_mm": [0.2, 0.4]}
+    ]
+  }
+}
+```
+
+The folder must contain `result.json`, each `plate_N.gcode` and a unique matching sliced 3MF from the same successful run. The two handoff archives alone lack the report and external G-code. MCP requires the archive even for a single plate. The [offline command](print-orientation.md#check-a-local-studio-slice) retains its limited single-plate exception. Preserve timestamps. Evidence older than the project fails, but timestamps cannot distinguish an earlier complete run of an unchanged project.
+
+Read each `wall_bends` entry by plate and part. Counts cover detected and requested turns by layer. Locations can be truncated. Only tested bends have evidence. A part with `no_bends_detected` has no confirmed wall minimum. Missing evidence, mismatches and interrupted walls fail the whole call. The check never slices, changes files, issues a job or satisfies live motion or review requirements. Verify process settings and physical strength separately.
+
+## Live Blender prerequisites
 
 All distances are millimeters. Use a saved file, a metric scene with scale length 0.001, Object Mode and local, editable mesh objects. The protocol uses string IDs. Inspect again after changing the file, scene, view layer or Blender instance.
 

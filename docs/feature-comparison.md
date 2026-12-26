@@ -2,7 +2,7 @@
 
 The goal is to help an agent start with a sound design and avoid repeating mistakes. An agent can write all the Python for a new shape and still benefit from a live measurement, a known print constraint or a check that pinpoints the first interference.
 
-Model to Print has [five public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
+Model to Print has [six public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
 
 ## What the agent can decide early
 
@@ -73,12 +73,12 @@ These rows describe guidance the agent can follow. The comparison here is with u
 
 ## Offline utilities and development
 
-These utilities run separately from the five public calls. The [offline guide](print-orientation.md) includes command examples.
+Existing slices can be checked through MCP or the command line. The [offline guide](print-orientation.md) includes command examples.
 
 | Feature | Access | Work the agent can reuse | Scratch | Lab |
 | --- | --- | --- | --- | --- |
 | Apply settings to an existing project | Python CLI · `process` | Write process JSON or an editable 3MF copy with saved overrides while preserving installed presets. | High | High |
-| Verify an existing slice | Python CLI · `validation.walls` | Check a trusted 3MF and its matching fresh Studio slice. Verify saved process settings separately. | High | High |
+| Verify an existing slice | [`verify_slice`](tools.md#verify-an-existing-slice) or Python CLI · `validation.walls` | Check a trusted 3MF and its matching fresh Studio slice. Verify saved process settings separately. | High | High |
 | Cross-check the reference pair | Python CLI · `validation.coupon` | Independently test both roots of the specific reference rail and carriage. The probe locations apply only to that sample. | Medium | Medium |
 | Repeat acceptance tests | [Developer skill](../.agents/skills/test-model-to-print/SKILL.md) | Reuse natural prompts, controlled cases and scoring instructions. This helps evaluate releases and adds no modeling capability. | N/A | N/A |
 

@@ -29,6 +29,7 @@ async def exercise(path, background=None):
             "create_dovetail_slide",
             "sample_linear_motion",
             "export_stl",
+            "verify_slice",
         }
 
         async def call(tool, **args):
