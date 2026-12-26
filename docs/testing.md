@@ -92,6 +92,8 @@ For the unchanged natural slide, verify one sweep covers the fully engaged range
 
 ## Check voluntary tool use
 
+Before comparing runs, check the [evaluator scorecard](../.agents/skills/test-model-to-print/references/scoring.md) against its synthetic examples. These cover corrections, slice attempts and time to a verified handoff without starting sessions.
+
 Run the [ordinary modeling comparison](../.agents/skills/test-model-to-print/references/modeling.md) with the standard server and scripting available only when the workspace and scripts can be isolated from the maker's desktop and production files. Otherwise report it blocked. Repeat with and without the maker skill. The bench suite above checks the isolated workflow separately.
 
 Trace a reusable tool result to a design decision and verify the resulting geometry. Preserve the first failure, fix the confirmed cause, then repeat the request in a fresh session. Avoid using raw call counts or the dedicated dovetail generator as evidence of reusable modeling.
