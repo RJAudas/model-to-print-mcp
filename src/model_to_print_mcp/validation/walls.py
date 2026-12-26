@@ -172,9 +172,10 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
             ]
             if not probes and (not loops or not runs):
                 findings.add(context, "missing solid section or wall paths")
+            segments = () if label in layer.unclassified else layer.outer_segments[label]
             report["layers"] += 1
             for bend, source in probes:
-                problem, interrupted = check_turn(bend, runs, layer.outer_segments[label], diameter)
+                problem, interrupted = check_turn(bend, runs, segments, diameter)
                 p = bend.corner
                 if not findings.messages and (evidence := current.get()):
                     evidence.layer(number, obj.name, layer, runs, p, problem)

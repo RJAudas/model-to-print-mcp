@@ -16,6 +16,7 @@ class Layer:
     height: float = 0
     runs: dict = field(default_factory=lambda: defaultdict(list))
     outer_segments: dict = field(default_factory=lambda: defaultdict(list))
+    unclassified: set = field(default_factory=set)
 
     @property
     def middle(self):
@@ -104,7 +105,7 @@ def layers(lines, labels):
                 if not absolute_xy and ("X" in args or "Y" in args):
                     point = (None, None)
                 # Studio can omit a repeated outer-wall tag on a thin, single-wall
-                # part. Use those straight segments for placement only. Continuity
+                # part. These straight segments support placement. Continuity
                 # still needs a fresh feature tag and a fresh run on each layer.
                 if (
                     layer
@@ -120,6 +121,17 @@ def layers(lines, labels):
                     and start != point
                 ):
                     layer.outer_segments[label].append((start, point, width))
+                elif (
+                    layer
+                    and label
+                    and feature is None
+                    and cmd != "G92"
+                    and args.get("E", 0) > 0
+                    and {"X", "Y", "I", "J"}.intersection(args)
+                ):
+                    # Placement omits arcs and other unsupported moves. The
+                    # remaining segments cannot establish a single wall.
+                    layer.unclassified.add(label)
                 if (
                     not layer
                     or feature not in WALLS

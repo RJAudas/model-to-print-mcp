@@ -65,9 +65,7 @@ def test_replay_of_saved_marks_uses_the_same_checks(tmp_path):
         verify_walls(p, tmp_path, {"angle": [{"corner": [3, 3]}]})
 
 
-@pytest.mark.parametrize("trace", ["two walls", "fragment", 0.6, 0.9, 0.2])
-def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
-    p = project(tmp_path)
+def inherited_layer():
     blocks = gcode().split("; CHANGE_LAYER")
     # End the first layer with a labeled outer wall, so Studio's placement
     # parser carries its label into the next layer of the same object.
@@ -75,6 +73,13 @@ def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
     intro, outer = first.split("; FEATURE: Outer wall")
     outer, inner = outer.split("; FEATURE: Inner wall")
     blocks[1] = intro + "; FEATURE: Inner wall" + inner + "; FEATURE: Outer wall" + outer
+    return blocks
+
+
+@pytest.mark.parametrize("trace", ["two walls", "fragment", 0.6, 0.9, 0.2])
+def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
+    p = project(tmp_path)
+    blocks = inherited_layer()
     header = blocks[2].split("; FEATURE: Outer wall")[0]
     if trace == "fragment":
         blocks[2] = header + "G1 X14.21 Y22.8\nG1 X14.19 E.01\n"
@@ -93,6 +98,51 @@ def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
     error, reason = (InterruptedWall, "inner wall") if trace == 0.2 else (SliceError, "unverified")
     with pytest.raises(error, match=f"layer 2.*{reason}"):
         verify_walls(p, tmp_path, {"angle": [MARK]})
+
+
+def test_unlabeled_arc_cannot_be_diagnosed_as_an_absent_inner_wall(tmp_path):
+    p = project(tmp_path)
+    blocks = inherited_layer()
+    blocks[2] = (
+        blocks[2].split("; FEATURE: Outer wall")[0]
+        + """; FEATURE: Outer wall
+G1 X10.2 Y31.8
+G1 Y20.2 E.2
+G1 X25.8 E.2
+G1 Y22.8 E.2
+G1 X12.8 E.2
+G1 Y31.8 E.2
+G1 X10.2 E.2
+; FEATURE: Inner wall
+G1 X16 Y22.4
+G2 X12.4 Y22.4 I-1.8 J100 E.2
+G2 X12.4 Y26 I100 J1.8 E.2
+"""
+    )
+    path = tmp_path / "plate_1.gcode"
+    path.write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    (report,) = verify_walls(p, tmp_path, {"angle": [MARK]})
+    assert report["automatic_checks"] == report["requested_checks"] == 4
+    blocks[2] = re.sub(r"; FEATURE: (Outer|Inner) wall\n", "", blocks[2])
+    path.write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    with pytest.raises(SliceError) as error:
+        verify_walls(p, tmp_path, {"angle": [MARK]})
+    assert re.search("layer 2.*automatic.*unverified", str(error.value))
+    assert re.search("layer 2.*mark 1.*unverified", str(error.value))
+
+
+def test_untagged_full_circle_is_local_to_object_and_layer():
+    blocks = inherited_layer()
+    blocks[2] += "; OBJECT_ID: 18\nG3 I2 J0 E.2\n"
+    stream = "; CHANGE_LAYER".join(blocks).splitlines()
+    assert [layer.unclassified for layer in layers(stream, {"17", "18"})] == [
+        set(),
+        {"18"},
+        set(),
+        set(),
+    ]
 
 
 def test_every_failed_turn_survives_managed_refusal(tmp_path, monkeypatch):
