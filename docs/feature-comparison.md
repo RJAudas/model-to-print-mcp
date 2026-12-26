@@ -2,7 +2,7 @@
 
 The goal is to help an agent start with a sound design and avoid repeating mistakes. An agent can write all the Python for a new shape and still benefit from a live measurement, a known print constraint or a check that pinpoints the first interference.
 
-Model to Print has [six public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
+Model to Print has [seven public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
 
 ## What the agent can decide early
 

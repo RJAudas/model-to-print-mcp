@@ -23,6 +23,7 @@ TOOLS = [
     "sample_linear_motion",
     "export_stl",
     "verify_slice",
+    "prepare_stl",
 ]
 
 

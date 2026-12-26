@@ -45,6 +45,7 @@ The request supplied the clearance. The next challenge is helping an agent choos
 | Tool | What it contributes |
 | --- | --- |
 | [`verify_slice`](docs/tools.md#verify-an-existing-slice) | Checks an existing editable 3MF and matching Studio slice folder for continuous walls without opening Blender or slicing again. |
+| [`prepare_stl`](docs/stl-input.md) | Checks a trusted STL against known dimensions and prepares an editable project and test slice in Studio without Blender. |
 | `inspect_scene` | Identifies the live file, scene, units, selection and object IDs. Returns evaluated mesh dimensions along world axes in millimeters for metric scenes. |
 | `create_dovetail_slide` | Saves a recovery copy and creates a matching rail and carriage with adjustable lengths and a horizontal gap per side. |
 | `check_mesh` | Checks evaluated solids and issues a job for the parts that passed together. |

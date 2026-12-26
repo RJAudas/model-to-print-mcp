@@ -1,6 +1,6 @@
 # Session cases for the Print Bench
 
-Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the six tools are discoverable outside the test conversation.
+Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the seven tools are discoverable outside the test conversation.
 
 ## Natural requests
 
