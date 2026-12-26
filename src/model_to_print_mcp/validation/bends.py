@@ -7,6 +7,7 @@ from itertools import pairwise
 from .sections import POSITION_TOLERANCE
 
 WALL_SEPARATION = 0.35  # Nozzle diameters between independent wall paths.
+OUTER_DEPTH = 1.55  # Maximum outer wall depth in nozzle diameters.
 
 
 def unit(vector):
@@ -172,9 +173,11 @@ def gate_hits(run, bend, diameter):
     return hits
 
 
-def crossings(run, bend, diameter, *, perimeter=None):
+def crossings(run, bend, diameter, *, perimeter=None, loops=()):
     hits = gate_hits(run, bend, diameter)
     if perimeter is not None:
+        if not single_surface_hits(hits, bend, diameter, loops):
+            return
         # For contour identification only, the seam may be at the turn.
         # Repeat actual hits in cyclic order without inventing an extrusion.
         for gate in hits:
@@ -191,9 +194,9 @@ def crossings(run, bend, diameter, *, perimeter=None):
                     yield d1, d2, d3
 
 
-def surface_paths(run, bend, diameter, *, perimeter=None):
-    for depths in crossings(run, bend, diameter, perimeter=perimeter):
-        if max(depths) <= 1.55 * diameter:
+def surface_paths(run, bend, diameter, *, perimeter=None, loops=()):
+    for depths in crossings(run, bend, diameter, perimeter=perimeter, loops=loops):
+        if max(depths) <= OUTER_DEPTH * diameter:
             yield depths
 
 
@@ -244,7 +247,42 @@ def simple_contour(ring, perimeter, diameter):
     return True
 
 
-def single_outer_trace(segments, bend, diameter):
+def section_depth(loops, gate, side):
+    """First boundary along the inward normal, in the gate's local coordinates."""
+    point, tangent = gate
+    nearest = math.inf
+    for loop in loops:
+        for a, b in pairwise(loop + [loop[0]]):
+            a = (a - point) * tangent.conjugate()
+            b = (b - point) * tangent.conjugate()
+            if (a.real > 0) == (b.real > 0):
+                continue
+            t = -a.real / (b.real - a.real)
+            depth = side * (a.imag + t * (b.imag - a.imag))
+            if depth > POSITION_TOLERANCE:
+                nearest = min(nearest, depth)
+    return nearest
+
+
+def single_surface_hits(hits, bend, diameter, loops):
+    """Keep one track on the tested face, allowing a thin part's opposite face."""
+    for gate, samples in zip(bend.gates, hits):
+        # Adjacent segments can both hit a gate at their shared vertex.
+        tracks = {}
+        for _, depth, direction in samples:
+            if direction in tracks and abs(tracks[direction] - depth) > POSITION_TOLERANCE:
+                return False
+            tracks[direction] = depth
+        if len(tracks) == 2:
+            near, far = sorted(tracks.values())
+            thickness = section_depth(loops, gate, bend.side)
+            if not (near < thickness / 2 < far and 0 < thickness - far <= OUTER_DEPTH * diameter):
+                return False
+            samples[:] = [hit for hit in samples if hit[1] < thickness / 2]
+    return True
+
+
+def single_outer_trace(segments, bend, diameter, loops=()):
     """Identify a repeated outer contour only to diagnose an absent inner wall."""
     if not segments or any(a[1] != b[0] for a, b in pairwise(segments)):
         return False
@@ -257,7 +295,7 @@ def single_outer_trace(segments, bend, diameter):
     perimeter = sum(abs(b - a) for a, b in pairwise(ring))
     if not simple_contour(ring, perimeter, diameter):
         return False
-    return any(surface_paths(trace, bend, diameter, perimeter=perimeter))
+    return any(surface_paths(trace, bend, diameter, perimeter=perimeter, loops=loops))
 
 
 def continuous(bend, runs, diameter):

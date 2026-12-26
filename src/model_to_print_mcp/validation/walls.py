@@ -95,7 +95,7 @@ class Findings:
         )
 
 
-def check_turn(bend, runs, layer, label, diameter):
+def check_turn(bend, runs, layer, label, diameter, loops):
     """Return the failure reason and whether an interruption was measurable."""
     if isinstance(bend, Unmeasurable):
         return bend.reason, False
@@ -104,7 +104,7 @@ def check_turn(bend, runs, layer, label, diameter):
         # Only diagnose a missing inner wall for one connected outer trace
         # spanning the turn and returning to its seam. Never use it to pass.
         if label not in layer.unclassified and single_outer_trace(
-            layer.outer_segments[label], bend, diameter
+            layer.outer_segments[label], bend, diameter, loops
         ):
             return "missing continuous inner wall", True
         return "missing wall paths or ambiguous wall labels at this turn", False
@@ -180,7 +180,7 @@ def verify_plate(archive, plate, gcode, diameter, marks, origin, *, batch=None):
                 findings.add(context, "missing solid section or wall paths")
             report["layers"] += 1
             for bend, source in probes:
-                problem, interrupted = check_turn(bend, runs, layer, label, diameter)
+                problem, interrupted = check_turn(bend, runs, layer, label, diameter, loops)
                 p = bend.corner
                 if not findings.messages and (evidence := current.get()):
                     evidence.layer(number, obj.name, layer, runs, p, problem)

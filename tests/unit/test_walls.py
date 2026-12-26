@@ -14,7 +14,7 @@ from wall_case import companion, gcode, project, tapered_entry
 
 from model_to_print_mcp.evidence import Evidence, current
 from model_to_print_mcp.studio_run import stage_errors
-from model_to_print_mcp.validation.bends import automatic, continuous, specified
+from model_to_print_mcp.validation.bends import automatic, continuous, single_outer_trace, specified
 from model_to_print_mcp.validation.placement import UnverifiedPlacement
 from model_to_print_mcp.validation.slice import SliceError
 from model_to_print_mcp.validation.toolpaths import arc, layers
@@ -100,11 +100,13 @@ def test_inherited_label_requires_a_single_outer_trace(tmp_path, trace):
         verify_walls(p, tmp_path, {"angle": [MARK]})
 
 
-def inherited_trace(tmp_path, points):
+def inherited_trace(tmp_path, points, features=None):
     p = project(tmp_path)
     blocks = inherited_layer()
     blocks[2] = blocks[2].split("; FEATURE: Outer wall")[0]
     for i, (x, y) in enumerate(points):
+        if features and i in features:
+            blocks[2] += f"; FEATURE: {features[i]} wall\n"
         blocks[2] += f"G1 X{x} Y{y}" + (" E.2\n" if i else "\n")
     (tmp_path / "plate_1.gcode").write_text("; CHANGE_LAYER".join(blocks))
     companion(p)
@@ -144,6 +146,40 @@ def test_single_inherited_contour_with_seam_gap(tmp_path):
     p = inherited_trace(tmp_path, OUTER + [(10.26, 31.8)])
     with pytest.raises(InterruptedWall, match="layer 2.*missing continuous inner wall"):
         verify_walls(p, tmp_path, {"angle": [MARK]})
+
+
+def test_return_track_requires_an_opposite_surface():
+    bend = specified(4.2 + 3j, 3 + 3j, 3 + 4.2j, "left", 0.4)
+    # Both faces of a 0.72 mm L pass through the same gates. Moving the
+    # opposite face away leaves the same two tracks on one side of a 3 mm L.
+    points = [(2.48, 11.8), (2.48, 2.48), (15.8, 2.48), (15.8, 2.8), (2.8, 2.8), (2.8, 11.8)]
+    segments = [(a, b, 0.4) for a, b in zip(points, points[1:] + points[:1])]
+    for inset, expected in [(2.28, True), (0, False)]:
+        loop = [complex(inset, inset), 16 + inset * 1j, 16 + 3j, 3 + 3j, 3 + 12j, inset + 12j]
+        assert single_outer_trace(segments, bend, 0.4, [loop]) is expected
+
+
+@pytest.mark.parametrize("gap", [0.25, 0.4, 0.6])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_nested_tracks_on_same_face_need_labels(tmp_path, gap, reverse):
+    # A simple ring can still trace two walls along the same face of a thick L.
+    trace = OUTER + [(10.2 + gap, 31.8), (10.6 + gap, 31.4)] + INNER[::-1] + [OUTER[0]]
+    if reverse:
+        trace.reverse()
+    features = {1: "Inner", 8: "Outer"} if reverse else {1: "Outer", 8: "Inner"}
+    p = inherited_trace(tmp_path, trace, features)
+    (report,) = verify_walls(p, tmp_path, {"angle": [MARK]})
+    assert report["status"] == "verified"
+
+    path = tmp_path / "plate_1.gcode"
+    blocks = path.read_text().split("; CHANGE_LAYER")
+    blocks[2] = re.sub(r"; FEATURE: (Outer|Inner) wall\n", "", blocks[2])
+    path.write_text("; CHANGE_LAYER".join(blocks))
+    companion(p)
+    with pytest.raises(SliceError) as error:
+        verify_walls(p, tmp_path, {"angle": [MARK]})
+    for source in ("automatic", "mark 1"):
+        assert f"{source}. Wall continuity unverified" in str(error.value)
 
 
 def test_closing_gap_cannot_supply_a_missing_crossing(tmp_path):
