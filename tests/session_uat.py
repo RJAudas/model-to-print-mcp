@@ -1,4 +1,4 @@
-"""Drive one authorized fresh Print Bench conversation. No run without --run.
+"""Prepare a bench case, verify modeling access, or drive one authorized case with --run.
 
 The caller resolves the desktop project before starting and verifies membership
 after the final turn. The client has no access to the evaluator's scoring notes.
@@ -339,7 +339,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--project", type=Path, required=True)
-    parser.add_argument("--case", choices=list(prompts()), required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--case", choices=list(prompts()))
+    mode.add_argument(
+        "--modeling-preflight",
+        action="store_true",
+        help="Check #20 in ephemeral threads without sending prompts.",
+    )
+    mode.add_argument(
+        "--modeling-case",
+        type=int,
+        choices=range(1, 31),
+        help="Run one authorized index from the pinned comparison plan with --run.",
+    )
     parser.add_argument("--skill", action="store_true")
     parser.add_argument("--run", action="store_true")
     args = parser.parse_args()
@@ -349,6 +361,19 @@ def main():
         or not project.is_dir()
     ):
         raise ValueError("Expected the UAT Sessions project verified in the desktop project list.")
+    if args.modeling_case:
+        if not args.run or args.skill:
+            parser.error("Use --run and the pinned skill selection for a modeling case.")
+        from windows_isolation.comparison import run_case
+
+        run_case(args.folder.resolve(strict=True), project, args.modeling_case)
+        return
+    if args.modeling_preflight:
+        if args.run or args.skill:
+            parser.error("The preflight checks all three configurations and sends no turns.")
+        from windows_isolation.session import preflight as modeling_preflight
+
+        raise SystemExit(modeling_preflight(args.folder.resolve(), project))
     prompt, expected = prompts()[args.case]
     if not args.run:
         print(prompt)

@@ -18,7 +18,7 @@ def command(args, receipt):
     return [sys.executable, "-I", str(Path(__file__).resolve()), str(receipt), *args]
 
 
-def supervise(receipt, args):
+def supervise(receipt, args, *, desktop_attributes=None):
     import win32api as api
     import win32con as con
     import win32event as events
@@ -27,7 +27,7 @@ def supervise(receipt, args):
     import win32service as desktops
 
     name = "ModelToPrint_" + uuid4().hex
-    desktop = desktops.CreateDesktop(name, 0, con.GENERIC_ALL, None)
+    desktop = desktops.CreateDesktop(name, 0, con.GENERIC_ALL, desktop_attributes)
     job = jobs.CreateJobObject(None, name + "_job")
     try:
         kind = jobs.JobObjectExtendedLimitInformation
@@ -56,11 +56,10 @@ def supervise(receipt, args):
             api.TerminateProcess(proc, 1)
             raise
         with receipt.open("x", encoding="utf8") as stream:
-            print(
-                json.dumps({"pid": pid, "isolated": True, "start_ns": time.time_ns()}),
-                file=stream,
-                flush=True,
-            )
+            start = {"pid": pid, "isolated": True, "start_ns": time.time_ns()}
+            if desktop_attributes is not None:
+                start["desktop"] = name
+            print(json.dumps(start), file=stream, flush=True)
             processes.ResumeThread(thread)
             events.WaitForSingleObject(proc, events.INFINITE)
             code = processes.GetExitCodeProcess(proc)
