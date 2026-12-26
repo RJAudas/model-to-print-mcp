@@ -174,7 +174,8 @@ def test_passing_marks_survive_an_automatic_interruption_and_mixed_refusal(tmp_p
 def test_bad_mark_does_not_obscure_automatic_and_sibling_results(tmp_path):
     source = project(tmp_path)
     with_tower(source)
-    off_section = dict(MARK, corner=[3.04, 3])
+    # Move into the open quadrant, clear of both legs of the L.
+    off_section = dict(MARK, corner=[3.04, 3.04])
     with pytest.raises(SliceError) as error:
         verify_walls(source, tmp_path, {"angle": [MARK, off_section]})
     message = str(error.value)
