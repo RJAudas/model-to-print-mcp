@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 import time
 import uuid
 from contextlib import contextmanager
@@ -149,7 +150,7 @@ def bounds(points):
     return [[fn(axis) for axis in zip(*points)] for fn in (min, max)]
 
 
-def measure(obj, graph):
+def measure(obj, graph, *, face_slots=None):
     """Inspect and snapshot exactly the evaluated world-space solid we will use."""
     evaluated = obj.evaluated_get(graph)
     mesh = evaluated.to_mesh()
@@ -200,20 +201,34 @@ def measure(obj, graph):
             "role": role,
             "passed": bool(triangles) and volume > 1e-7 and count == 1 and not any(issues.values()),
         }
+        if face_slots is not None and evaluated.material_slots:
+            # Keep appearance separate from geometry, motion and as-built identity.
+            assigned = [mesh.polygons[t.polygon_index].material_index for t in mesh.loop_triangles]
+            used = sorted(set(assigned))
+            slots = evaluated.material_slots
+            materials = [slots[i].material if i < len(slots) else None for i in used]
+            report["material_slots"] = [
+                {"material_slot": i, "name": mat.name if mat else None}
+                for i, mat in zip(used, materials)
+            ]
+            report["material_fingerprint"] = token(
+                report["material_slots"], [m.session_uid if m else None for m in materials], assigned
+            )
+            face_slots[report["id"]] = assigned
         return report, (vertices, faces, triangles)
     finally:
         bm.free()
         evaluated.to_mesh_clear()
 
 
-def snapshot(ids, expected=None):
+def snapshot(ids, expected=None, *, face_slots=None):
     objects = resolve(ids)
     graph = bpy.context.evaluated_depsgraph_get()
     parts = {}
     shapes = {}
     for obj in objects:
         key = object_id(obj)
-        parts[key], shapes[key] = measure(obj, graph)
+        parts[key], shapes[key] = measure(obj, graph, face_slots=face_slots)
     if expected is not None:
         for key, prior in expected.items():
             if key not in parts or parts[key]["fingerprint"] != prior or not parts[key]["passed"]:
@@ -228,7 +243,7 @@ def preview(shapes):
 
 
 def check(ids, capture=False):
-    reports, shapes = snapshot(ids)
+    reports, shapes = snapshot(ids, face_slots={})
     result = {
         "parts": reports,
         "passed": all(r["passed"] for r in reports.values()),
@@ -522,15 +537,40 @@ def motion(
     return result
 
 
-def stage(ids, expected, directory):
+def staged_slots(path, vertices, triangles, assigned):
+    """Match the actual STL facets, even if the writer changes triangle order."""
+    by_face = {
+        tuple(sorted(vertices[i] for i in tri)): slot
+        for tri, slot in zip(triangles, assigned, strict=True)
+    }
+    if len(by_face) != len(triangles):
+        raise ValueError("Duplicate triangles prevent an unambiguous material assignment.")
+    result = []
+    with path.open("rb") as stream:
+        stream.seek(84)
+        for _ in triangles:
+            record = stream.read(50)
+            if len(record) != 50:
+                raise ValueError("Incomplete STL for face colors.")
+            face = tuple(sorted(struct.unpack_from("<3f", record, k) for k in (12, 24, 36)))
+            if face not in by_face:
+                raise ValueError("STL facets do not match the checked material assignments.")
+            result.append(by_face.pop(face))
+    return result
+
+
+def stage(ids, expected, directory, material_fingerprint=None):
     """Freeze evaluated viewport geometry. No selection, unit or render dependencies."""
-    parts, shapes = snapshot(list(expected), expected)
+    slots = {} if material_fingerprint is not None else None
+    parts, shapes = snapshot(list(expected), expected, face_slots=slots)
     output = Path(directory)
     if not output.is_dir() or any(output.iterdir()):
         raise ValueError("Invalid staging directory.")
     records = []
     for key in ids:
         vertices, _faces, triangles = shapes[key]
+        if slots is not None and parts[key].get("material_fingerprint") != material_fingerprint:
+            raise ValueError("Face materials changed. Repeat the mesh check.")
         # Triangulate exactly as the evaluated viewport did.
         group = bpy.data.collections.new("_print_staging")
         obj = None
@@ -554,7 +594,10 @@ def stage(ids, expected, directory):
             )
             if "FINISHED" not in result:
                 raise ValueError("STL export did not complete.")
-            records.append({"id": key, "name": parts[key]["name"]})
+            record = {"id": key, "name": parts[key]["name"]}
+            if slots is not None:
+                record["face_slots"] = staged_slots(path, vertices, triangles, slots[key])
+            records.append(record)
         finally:
             if obj is not None:
                 remove_object(obj)

@@ -537,7 +537,7 @@ class Session:
                 f"{exc} Inspect the intended project, repeat checks and review the design again."
             ) from exc
 
-    async def recheck(self, job_id, checks, when):
+    async def recheck(self, job_id, checks, when, *, material_fingerprint=None):
         with self.live_check(job_id):
             current = await self.request("check", ids=list(checks))
             valid_report(current["parts"], checks)
@@ -547,6 +547,12 @@ class Session:
                 and fingerprints(current["parts"]) == checks,
                 f"Parts changed {when}.",
             )
+            if material_fingerprint is not None:
+                (key,) = self.job(job_id)["exports"]
+                require(
+                    current["parts"][key].get("material_fingerprint") == material_fingerprint,
+                    f"Face materials changed {when}.",
+                )
 
     async def export(
         self,
@@ -559,10 +565,12 @@ class Session:
         *,
         approved_revision=None,
         color_plates=None,
+        face_colors=None,
     ):
         import tempfile
 
         from .. import handoff
+        from ..face_colors import PaintedPart, validate_colors
         from ..plates import validate_layout
         from ..process import PRINT_DEFAULTS
         from ..studio import make_project
@@ -573,6 +581,12 @@ class Session:
         job = self.job(job_id)
         parts = job["parts"]
         options = {}
+        stage_options = {}
+        if face_colors is not None:
+            require(color_plates is None, "Choose either face colors or color plates.")
+            colors = validate_colors(face_colors, parts)
+            (key,) = parts
+            stage_options["material_fingerprint"] = parts[key]["material_fingerprint"]
         if color_plates is not None:
             options["color_plates"] = validate_layout(color_plates, job["exports"])
         profile_axes = profile_axes or {}
@@ -633,7 +647,9 @@ class Session:
             batch = Path(tmp) / "batch"
             batch.mkdir()
             with self.live_check(job_id):
-                data = await self.request("stage", ids=ids, expected=checks, directory=str(batch))
+                data = await self.request(
+                    "stage", ids=ids, expected=checks, directory=str(batch), **stage_options
+                )
             require([rec["id"] for rec in data["files"]] == ids, "Incomplete file set.")
             require(
                 {p.name for p in batch.iterdir()} == {f"part-{i}.stl" for i in ids},
@@ -649,6 +665,10 @@ class Session:
                     load=load_axes.get(key),
                     build=build_axes.get(key),
                 )
+                if face_colors is not None:
+                    options["paint"] = PaintedPart.from_stl(
+                        batch / filename, colors, rec.pop("face_slots", None)
+                    )
                 verified.append(dict(rec, **metrics, path=f"{folder}/{filename}"))
             if evidence := current.get():
                 evidence.oriented(sorted(batch.glob("*.stl")))
@@ -661,7 +681,7 @@ class Session:
                 check_cancelled()
                 if not stls:
                     stls.update({p.name: handoff.digest(p) for p in batch.glob("*.stl")})
-                check = self.recheck(job_id, checks, "before slicing")
+                check = self.recheck(job_id, checks, "before slicing", **stage_options)
                 asyncio.run_coroutine_threadsafe(check, loop).result()
 
             def prepare():
@@ -694,7 +714,7 @@ class Session:
             if project["status"] == "sliced":
                 # Blender remains interactive while Studio works. Include every
                 # tested obstacle, even those outside the exported batch.
-                await self.recheck(job_id, checks, "while slicing")
+                await self.recheck(job_id, checks, "while slicing", **stage_options)
             try:
                 if staged is not None:
                     require(staged == handoff.inventory(batch), "Handoff changed before release.")

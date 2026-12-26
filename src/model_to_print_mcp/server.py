@@ -7,6 +7,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StrictBool, StringConstraints
 
+from . import face_colors as paint
 from . import plates
 from .evidence import respond
 from .fit import FitReview
@@ -418,6 +419,7 @@ async def export_stl(
     approved_revision: ID | None = None,
     preview: bool = False,
     color_plates: plates.ColorPlates | None = None,
+    face_colors: paint.FaceColors | None = None,
 ) -> Result:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
@@ -431,6 +433,11 @@ async def export_stl(
     For two colors of the configured filament, pass color_plates in plate order.
     Give each a distinct name, color (#RRGGBB) and parts list. Assign each exported
     part_id once. A part can request extra wall_loops. Omit for the usual export.
+
+    For one checked part, use face_colors instead of color_plates to paint faces.
+    In filament order, give each used zero-based material_slot from check_mesh
+    and its color (#RRGGBB). Use 2–16 distinct colors of the configured filament.
+    The editable 3MF retains the assignments. The STL contains geometry only.
 
     Map part IDs to world axes. Use unsigned X, Y or Z for load_axes (keep load
     in the layer plane) and profile_axes (straight extrusion). Only build_axes
@@ -458,6 +465,7 @@ async def export_stl(
                 wall_bends,
                 approved_revision=approved_revision,
                 color_plates=color_plates,
+                face_colors=face_colors,
             ),
             preview,
             job_id,
