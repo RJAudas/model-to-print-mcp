@@ -181,6 +181,100 @@ def test_single_unsupported_end_even_with_short_gap(sample, monkeypatch):
     assert not path["start_supported"] and path["end_supported"]
 
 
+def test_coverage_loss_cannot_hide_behind_another_run(sample, monkeypatch):
+    def partial(count, folder, result, files):
+        change(folder, "G1 X25 E.3", "G1 X25 E.3\nG1 X15 Y22\nG1 X25 E.3")
+        change(folder, "G1 X25.5 E.3", "G1 X25.5 E.3\nG1 X14 Y22\nG1 X26 E.3")
+        end = 25.5 if count == 3 else 19.2
+        change(
+            folder,
+            "G1 X14.5 Y21.5\nG1 X25.5 E.3",
+            f"G1 X14.5 Y21.5\nG1 X{end} E.3\nG1 X15 Y22\nG1 X17.2 E.3",
+        )
+
+    result = run_case(sample, monkeypatch, [8, 4], partial)
+    assert "coverage" in result["reason"]
+
+
+def test_short_perpendicular_crossing_does_not_replace_a_span(sample, monkeypatch):
+    def crossing(count, folder, result, files):
+        if count == 4:
+            change(folder, "G1 X15 Y21.5\nG1 X20 E.3\nG1 X25 E.3", "G1 X20 Y21\nG1 Y22 E.3")
+            change(
+                folder,
+                "G1 X25.5 E.3",
+                "G1 X25.5 E.3\nG1 X19 Y21\nG1 X21 E.1\nG1 X19 Y22\nG1 X21 E.1",
+            )
+            change(folder, "G1 X14.5 Y21.5\nG1 X25.5 E.3", "G1 X20 Y20.8\nG1 Y22.2 E.3")
+
+    result = run_case(sample, monkeypatch, [8, 4], crossing)
+    assert "original site" in result["reason"]
+
+
+def test_two_runs_may_merge_across_the_same_region(sample, monkeypatch):
+    def join(count, folder, result, files):
+        change(
+            folder,
+            "G1 X25.5 E.3",
+            "G1 X25.5 E.3\nG1 X14.5 Y22\nG1 X16 E.3\nG1 X24 Y22\nG1 X25.5 E.3"
+            if count == 3
+            else "G1 X25.5 E.3\nG1 X14.5 Y22\nG1 X18 E.3\nG1 X22 Y22\nG1 X25.5 E.3",
+        )
+        change(
+            folder,
+            "G1 X25 E.3",
+            "G1 X25 E.3\nG1 X25 Y22" + (" E.1" if count == 4 else "") + "\nG1 X15 E.3",
+        )
+        change(
+            folder,
+            "G1 X14.5 Y21.5\nG1 X25.5 E.3",
+            "G1 X14.5 Y21.5\nG1 X25.5 E.3\nG1 X25 Y21.5\nG1 Y22 E.1\nG1 X14.5 E.3",
+        )
+
+    result = run_case(sample, monkeypatch, [8, 4], join)
+    assert result["selected_walls"] == 4
+    assert [len(t["bridge"]["paths"]) for t in result["trials"]] == [2, 1]
+
+
+@pytest.mark.parametrize("tool", ["T0", "T1"])
+def test_actual_tool_must_match_reviewed_material(sample, monkeypatch, tool):
+    def switch(count, folder, result, files):
+        change(folder, "G1 X15 Y21.5", f"{tool}\nG1 X15 Y21.5")
+
+    result = run_case(sample, monkeypatch, [8, 4] if tool == "T0" else [8], switch)
+    if tool == "T0":
+        assert result["selected_walls"] == 4
+    else:
+        assert "material" in result["reason"]
+
+
+def test_solid_infill_cannot_use_another_filament(sample, monkeypatch):
+    source, _ = sample
+    with ZipFile(source) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    files[SETTINGS] = json.dumps(
+        json.loads(files[SETTINGS])
+        | {"filament_settings_id": ["PLA", "PETG"], "solid_infill_filament": "2"}
+    )
+    files[MODEL] = files[MODEL].replace(
+        b"</object>", b'<metadata key="extruder" value="1"/></object>'
+    )
+    save(source, files)
+    assert "filament" in run_case(sample, monkeypatch, [])["reason"]
+
+
+def test_unsupported_motion_cannot_erase_support(sample, monkeypatch):
+    def unsupported(count, folder, result, files):
+        change(
+            folder,
+            "G1 X25.5 E.3",
+            "G1 X25.5 E.3\n; FEATURE: Support interface\n"
+            "G1 X19 Y21.5\nG5 X21 Y21.5 I.5 J0 P-.5 Q0 E.4",
+        )
+
+    assert "Unsupported extrusion" in run_case(sample, monkeypatch, [8], unsupported)["reason"]
+
+
 @pytest.mark.parametrize(
     "problem",
     [

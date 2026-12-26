@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
+from zlib import error as CompressionError
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
@@ -97,9 +98,9 @@ def check_trial(studio, work, project, review, target, trial, original, deadline
     if any(r["status"] != "verified" for r in reports):
         raise ValueError("Mark critical bends on parts without verified turns.")
     confirm_settings(project, archive, result)
-    bridge, others = inspect_paths(folder, plates, *target, review, original)
+    bridge, others, sites = inspect_paths(folder, plates, *target, review, original)
     trial["bridge"] = bridge
-    return archive, others
+    return archive, others, sites
 
 
 def acceptable(trial, previous, review):
@@ -115,7 +116,9 @@ def acceptable(trial, previous, review):
     passes = supported and longest <= limit
     if previous:
         old = previous["bridge"]["paths"]
-        if min(p["above_fraction"] for p in paths) < min(p["above_fraction"] for p in old) - 1e-9:
+        if len(old) == len(paths) and any(
+            b["above_fraction"] < a["above_fraction"] - 1e-9 for a, b in zip(old, paths)
+        ):
             raise ValueError("Less coverage above the bridge. Review the adjacent layer.")
         if passes:
             return True
@@ -149,7 +152,7 @@ def assess(source, destination, review):
             work = Path(tmp)
             project = work / "original.3mf"
             shutil.copyfile(source, project)
-            settings, plate, label = baseline(project, review)
+            settings, plate, label, tools = baseline(project, review)
             report.update(
                 machine=settings["printer_settings_id"],
                 plate=plate,
@@ -158,6 +161,7 @@ def assess(source, destination, review):
             )
             with slot():
                 deadline = time.monotonic() + 100
+                original = None
                 for count in range(3, 7):
                     candidate = project
                     if count > 3:
@@ -165,18 +169,19 @@ def assess(source, destination, review):
                         change_count(project, candidate, review.part, count)
                     trial = {"walls": count}
                     trials.append(trial)
-                    sliced, others = check_trial(
+                    sliced, others, sites = check_trial(
                         studio,
                         work,
                         candidate,
                         review,
-                        (plate, label),
+                        (plate, label, tools),
                         trial,
-                        trials[0].get("bridge"),
+                        original,
                         deadline,
                     )
                     if count == 3:
                         unchanged = others
+                        original = sites
                     elif others != unchanged:
                         raise ValueError("A different bridge site or its adjacent layers changed.")
                     if acceptable(trial, trials[-2] if count > 3 else None, review):
@@ -206,6 +211,9 @@ def assess(source, destination, review):
         ParseError,
         ArithmeticError,
         AttributeError,
+        RuntimeError,
+        EOFError,
+        CompressionError,
     ):
         report["reason"] = (
             "Incomplete project, material, time or slice evidence. Check local files."

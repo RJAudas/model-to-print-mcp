@@ -26,6 +26,7 @@ class Bead:
     start: complex
     end: complex
     width: float
+    tool: int | None
 
 
 def deposits(lines):
@@ -34,7 +35,7 @@ def deposits(lines):
     relative_e = wiping = False
     absolute_xy = True
     index = 0
-    label = feature = run = width = None
+    label = feature = run = width = tool = None
     paths = []
     top = None
     for raw in lines:
@@ -64,7 +65,10 @@ def deposits(lines):
         elif line.startswith(("G", "M", "T")):
             code = line.partition(";")[0]
             cmd = code.split()[0]
-            if cmd in {"G90", "G91"}:
+            if cmd.startswith("T"):
+                tool = int(cmd[1:]) if cmd[1:].isdecimal() else -1
+                run = None
+            elif cmd in {"G90", "G91"}:
                 absolute_xy = cmd == "G90"
                 run = None
             elif cmd in {"M82", "M83"}:
@@ -104,17 +108,23 @@ def deposits(lines):
                 ends = [point] if cmd == "G1" else arc(start, point, args, cmd == "G2")
                 for end in ends:
                     if start != end:
-                        run.append(Bead(complex(*start), complex(*end), width))
+                        run.append(Bead(complex(*start), complex(*end), width, tool))
                     start = end
-            elif cmd.startswith(("G", "T")) or cmd in {"M600", "M620", "M621", "M0", "M1"}:
+            elif cmd.startswith("G"):
+                if index and any(k == "E" and float(v) > 0 for k, v in NUMBER.findall(code)):
+                    raise ValueError(f"Unsupported extrusion on layer {index}.")
+                run = None
+            elif cmd in {"M600", "M620", "M621", "M0", "M1"}:
+                if cmd == "M600":
+                    tool = -1
                 run = None
     if index:
         yield index, top, paths
 
 
-def contacts(start, direction, bead):
+def contacts(start, direction, bead, reach):
     """Intervals on a unit-speed line inside a bead's rectangle or either round cap."""
-    radius = bead.width / 2
+    radius = bead.width / 2 + reach
     for p in (bead.start, bead.end):
         q = (p - start) * direction.conjugate()
         if abs(q.imag) < radius:
@@ -139,16 +149,19 @@ def contacts(start, direction, bead):
         yield low, high
 
 
-def gaps(path, adjacent, target):
+def gaps(path, adjacent, target, *, overlap=False):
     """Union all contacts along the path before measuring gaps, including across G1 joins."""
     spans = []
     length = 0
     for line in path:
         delta = line.end - line.start
         size = abs(delta)
+        # For reslice correspondence compare both bead footprints. For actual
+        # support require material beneath the centerline itself.
+        reach = line.width / 2 if overlap else 0
         for label, feature, beads in adjacent:
             for bead in beads:
-                for lo, hi in contacts(line.start, delta / size, bead):
+                for lo, hi in contacts(line.start, delta / size, bead, reach):
                     lo, hi = max(0, lo), min(size, hi)
                     if lo >= hi:
                         continue
@@ -177,7 +190,28 @@ def at_distance(path, distance):
     raise ValueError("Cannot locate bridge span.")
 
 
-def measure(path, below, above, target, limit):
+def portion(path, low, high):
+    """Retain the actual polyline over a failed interval, even around a turn."""
+    result = []
+    for line in path:
+        delta = line.end - line.start
+        size = abs(delta)
+        a, b = max(low, 0), min(high, size)
+        if a < b:
+            unit = delta / size
+            result.append(Bead(line.start + a * unit, line.start + b * unit, line.width, line.tool))
+        low, high = low - size, high - size
+        if high <= 0:
+            break
+    return result
+
+
+def coverage(path, above, target):
+    length, missing = gaps(path, above, target)
+    return 1 - sum(b - a for a, b in missing) / length
+
+
+def measure(path, below, above, target, limit, regions):
     length, gaps_below = gaps(path, below, target)
     _, gaps_above = gaps(path, above, target)
     left, right = max(gaps_below, key=lambda ab: ab[1] - ab[0], default=(0, 0))
@@ -187,6 +221,8 @@ def measure(path, below, above, target, limit):
             raise ValueError("No material above an unsupported span.")
         if b - a > limit or a == 0 or b == length:
             concerns.append(at_distance(path, (a + b) / 2))
+            region = portion(path, a, b)
+            regions.append((region, coverage(region, above, target)))
     return {
         "length_mm": length,
         "unsupported_mm": right - left,
@@ -198,20 +234,23 @@ def measure(path, below, above, target, limit):
     }
 
 
-def covers(path, xy):
-    point = complex(*xy)
-    for bead in path:
-        delta = bead.end - bead.start
-        position = min(1, max(0, ((point - bead.start) / delta).real))
-        if abs(point - bead.start - position * delta) <= bead.width / 2:
-            return True
-    return False
+def revisit(original, z, selected, above, target):
+    # A point crossing can hide a vanished span. Require fresh material
+    # throughout each failed region, allowing Studio to join or reverse runs.
+    height, regions = original
+    fresh = [(target, "bridge", path) for path in selected]
+    for region, fraction in regions:
+        if height != z or gaps(region, fresh, target, overlap=True)[1]:
+            raise ValueError("Bridge moved or changed. Reassess the original site.")
+        if coverage(region, above, target) < fraction - 1e-9:
+            raise ValueError("Less coverage over the original bridge region.")
 
 
-def inspect_paths(folder, plates, plate_id, target, review, original):
+def inspect_paths(folder, plates, plate_id, target, tools, review, original):
     """Compare the chosen region and keep other bridge sites and their neighbors fixed."""
     others = {}
     measured = []
+    regions = []
     for plate in plates:
         number = str(plate["id"])
         with gcode_path(folder, plate).open(encoding="utf8") as stream:
@@ -229,22 +268,17 @@ def inspect_paths(folder, plates, plate_id, target, review, original):
                     else:
                         others[number, label, index] = (z, previous, paths, following)
                 if selected:
-                    for _, _, beads in chain(previous, paths, following):
+                    for owner, _, beads in chain(previous, paths, following):
                         if any(not b.width or not 0 < b.width < math.inf for b in beads):
                             raise ValueError("Missing or invalid bead width near bridge.")
-                    # Studio may join two runs after adding a loop. Revisit every
-                    # failed location, independent of path order or count.
-                    if original and (
-                        original["z_mm"] != z
-                        or any(
-                            not any(covers(path, xy) for path in selected)
-                            for old in original["paths"]
-                            for xy in old["concerns_xy_mm"]
-                        )
-                    ):
-                        raise ValueError("Bridge moved or changed. Reassess the original site.")
+                        if owner == target and any(b.tool not in tools for b in beads):
+                            raise ValueError(
+                                "Cannot confirm the reviewed material near the bridge."
+                            )
+                    if original:
+                        revisit(original, z, selected, following, target)
                     measured = [
-                        measure(path, previous, following, target, review.max_span_mm)
+                        measure(path, previous, following, target, review.max_span_mm, regions)
                         for path in selected
                     ]
                     top = z
@@ -253,4 +287,4 @@ def inspect_paths(folder, plates, plate_id, target, review, original):
         raise ValueError("No measurable bridge paths at the original site.")
     if any(p["above_fraction"] <= 0 for p in measured):
         raise ValueError("Missing adjacent material above or below the bridge layer.")
-    return {"z_mm": top, "paths": measured}, others
+    return {"z_mm": top, "paths": measured}, others, (top, regions)

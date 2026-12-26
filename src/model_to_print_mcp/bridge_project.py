@@ -75,7 +75,14 @@ def baseline(project, review):
         or settings["print_settings_id"] != review.process
     ):
         raise ValueError("Confirm the material and process for this span limit.")
-    return settings, plate, label
+    for key in ("wall_filament", "solid_infill_filament", "sparse_infill_filament"):
+        if obj.get(key, settings.get(key, "0")) not in ("0", slot):
+            raise ValueError("Review conflicting filament assignments for the bridge.")
+    # T commands are zero-based. Without one, only a single slot is unambiguous.
+    tools = {int(slot) - 1}
+    if len(filaments) == 1:
+        tools.add(None)
+    return settings, plate, label, tools
 
 
 def change_count(project, destination, name, count):
