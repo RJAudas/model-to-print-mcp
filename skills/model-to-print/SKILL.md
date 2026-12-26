@@ -21,6 +21,16 @@ For live Blender work, call `inspect_scene` first. Match the connected file, sce
 
 Use `objects[].dimensions_mm` for the evaluated mesh's overall world X, Y and Z extents. Use the live measurement when sizing a mating part. Names, earlier exports and notes can be stale. A missing value or an internal clearance needs different evidence.
 
+Keep supplied dimensions, gap direction and per-side or total allowances. Clarify an ambiguous gap or conflicting dimensions before editing. If the maker leaves the gap unspecified, name the mating faces and explain your starting allowance. Prefer a measured fit from a comparable print.
+
+- **Loose storage.** Allow lift-out past the widest section without excessive rattle. For a loose rail in a straight pocket, try 0.50 mm between each side and the wall (1.00 mm extra opening per axis).
+- **Sliding.** Balance binding against sideways play along the guides. On the reference dovetail, start with 0.25 mm horizontally at each flank at the same height (0.50 mm wider channel). Check the tight sections along travel.
+- **Retained.** Identify how the part stays put and how it must release. For a snap lid, allow the locating faces to enter freely. Choose the catch overlap separately from a proven example or a fit sample. A loose pocket gap cannot establish retention.
+
+On each axis, add the two opposing gaps to the part size for an opening, or subtract them from the opening for an insert. Halve a total only for a centered, symmetric fit. Count a single stop gap once. Verify and report each side and the total difference at the mating faces in the assembled model. Flag any missing measurements.
+
+When evidence is limited, explain what could change the fit. Offer a short sample of the mating section when useful. Match the material, orientation and print settings and vary the uncertain gap or engagement. Claim physical fit only from separate observations.
+
 Use the active selection and scene context for everyday requests such as “get this ready to print.” Resolve internal IDs and fresh output names yourself. Ask only about missing choices that affect intent, fit or safety. The current generator creates dovetail slides. Other shapes can be checked as existing meshes. Explain capability gaps before proposing a different modeling route. Straight travel cannot verify rotation or screw engagement.
 
 Prefer a suitable MCP operation before writing a script or importing server internals. Use direct modeling for geometry the tools cannot create. Explain any relevant limitation and reuse the available checks on the actual live parts. Do not repeat a measurement just to call a tool.

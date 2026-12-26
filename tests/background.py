@@ -10,6 +10,9 @@ import bpy
 
 assert bpy.app.background and not bpy.data.filepath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fit_allowances import check_fit_allowances
+
 from model_to_print_mcp.blender import core
 
 
@@ -154,6 +157,7 @@ def slide(target, temp):
     assert r["parts"][cap]["dimensions_mm"] == [10, 14, 6.5]
     clean = sweep(target, cap, [rail])
     assert clean["passed"], clean
+    check_fit_allowances(rail, cap)
     full = r["full_travel"]
     assert full == {"axis": "X", "reverse_mm": 5, "travel_mm": 21}
     fit_probes(target, cap, rail, full)
