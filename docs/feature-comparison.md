@@ -2,7 +2,7 @@
 
 The goal is to help an agent start with a sound design and avoid repeating mistakes. An agent can write all the Python for a new shape and still benefit from a live measurement, a known print constraint or a check that pinpoints the first interference.
 
-Model to Print has [seven public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
+Model to Print has [ten public MCP calls](tools.md). The [optional maker skill](../skills/model-to-print/SKILL.md) guides the agent's decisions. The server enforces its checks with or without the skill. Several features below run inside a single call, especially `export_stl`.
 
 ## What the agent can decide early
 
@@ -27,8 +27,10 @@ The comparisons below cover the current implementation. The [prioritized backlog
 | --- | --- | --- | --- | --- |
 | Identify the live project | `inspect_scene` | Read the file, scene, units, selection and IDs together. Lab already lists objects and selection. Check the connected instance before editing. | Medium | Low |
 | Measure overall dimensions | `inspect_scene` | Get evaluated mesh extents along world X, Y and Z in millimeters in a metric scene. Lab exposes object dimensions by name. The agent would otherwise account for units and transforms. | Medium | Medium |
+| Locate features inside a solid | [`analyze_print_features`](print-parts.md) | Compare anchors, support access and six poses before slicing. | High | Medium |
+| Make printable pieces | `make_print_parts` | Cut evaluated copies or build from profiles, with paired attachment geometry. | High | High |
 | Generate a matching slide | `create_dovetail_slide` | Build a rail and carriage from lengths and a horizontal gap per side. The profile is fixed. Savings are specific to that part family. | High | High |
-| Recover from a generation edit | Built into `create_dovetail_slide` | Save a recovery copy before adding parts in a new collection. The maker controls saving the original. | Medium | Medium |
+| Recover from a generation edit | Built into `create_dovetail_slide` and `make_print_parts` | Save a recovery copy before adding parts in a new collection. The maker controls saving the original. | Medium | Medium |
 
 ## Mechanical validation
 
@@ -36,6 +38,7 @@ The comparisons below cover the current implementation. The [prioritized backlog
 | --- | --- | --- | --- | --- |
 | Check printable solids | `check_mesh` | Check evaluated meshes for connectivity, boundaries, non-manifold edges, winding, tiny edges, degenerate faces and positive volume. Get per-part results. | High | High |
 | Detect stale checks | `check_mesh`, `sample_linear_motion` and `export_stl` | Bind requested [design reviews](tools.md#design-review) to the latest passing revision. Recheck the target, parts and obstacles before each slice and before release. | High | High |
+| Check installation order | `check_assembly` | Test installed obstacles, joint gaps, modeled tab motion and sampled passage clearance. | High | High |
 | Test straight travel | `sample_linear_motion` | Sample a moving part against each specified obstacle on temporary copies. Get overlap volumes, peak overlap and the first blocked position, even when both endpoints clear. | High | High |
 | Preserve required checks | Built into motion and export | Keep the original participants, axis, travel and interval across rechecks and reconnects. A failed or incomplete required sweep blocks export. | High | High |
 

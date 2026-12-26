@@ -20,6 +20,9 @@ HERE = Path(__file__).resolve().parent
 TOOLS = [
     "inspect_scene",
     "check_mesh",
+    "analyze_print_features",
+    "make_print_parts",
+    "check_assembly",
     "create_dovetail_slide",
     "sample_linear_motion",
     "export_stl",

@@ -5,7 +5,7 @@ description: Use Model to Print MCP to design or revise Blender parts, check mot
 
 # Model to Print
 
-Start from the requested result and the available input. For a live Blender model, use the five MCP tools below. For an existing trusted 3MF and its matching Studio slice, use `verify_slice` directly. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
+Start from the requested result and the available input. For a live Blender model, use the live MCP tools below. For an existing trusted 3MF and its matching Studio slice, use `verify_slice` directly. Keep native design files and the printable mesh separate. An STL carries no editable sketch constraints. This version has no native CAD editing tools.
 
 Run only the operations the maker requests. Leave manual edits, saving the original and printing under the maker's control.
 
@@ -41,13 +41,27 @@ On each axis, add the two opposing gaps to the part size for an opening, or subt
 
 When evidence is limited, explain what could change the fit. Offer a short sample of the mating section when useful. Match the material, orientation and print settings and vary the uncertain gap or engagement. Claim physical fit only from separate observations.
 
-Use the active selection and scene context for everyday requests such as “get this ready to print.” Resolve internal IDs and fresh output names yourself. Ask only about missing choices that affect intent, fit or safety. The current generator creates dovetail slides. Other shapes can be checked as existing meshes. Explain capability gaps before proposing a different modeling route. Straight travel cannot verify rotation or screw engagement.
+Use the active selection and scene context for everyday requests such as “get this ready to print.” Resolve internal IDs and fresh output names yourself. Ask only about missing choices that affect intent, fit or safety. Use the dedicated generator for dovetail slides and `make_print_parts` for profiled solids and paired joints. Explain capability gaps before proposing a different modeling route. Straight travel cannot verify rotation or screw engagement.
 
 Prefer a suitable MCP operation before writing a script or importing server internals. Use direct modeling for geometry the tools cannot create. Explain any relevant limitation and reuse the available checks on the actual live parts. Do not repeat a measurement just to call a tool.
 
 When using another modeler, state which checks it actually performed and which ones remain unavailable through MCP. Keep the evidence with the result. A design allowance or animated preview cannot establish that two parts move without collisions.
 
 Use `create_dovetail_slide` only for a new dovetail matching the generator's profile. For an unsized sample, the defaults provide a reference design. Respect requested dimensions. Choose a fresh collection name without spaces and preserve the rail and carriage IDs. Report gaps as horizontal millimeters per side. Changing the gap changes the fit. For an existing rail, lid or other slider, inspect the actual parts and check their motion directly.
+
+## Decide what to print separately
+
+For a new design, anticipate unsupported features and plan how to install each piece before drawing. Revisit the plan after changes to geometry, orientation, clearances or assembly access. For a finished design, inspect the actual geometry even if it is a single fused solid or a mesh imported into Blender. One Blender object can contain several potential pieces. Independent pieces can share a build plate. Keep standalone STL preparation separate.
+
+Use `analyze_print_features` before restructuring. Locate the feature in the reported world bounds. Distinguish an unsupported start from a span anchored at both ends. Check span, material and process limits before trusting a bridge. Inspect how support material could be reached and extracted. A side opening or low total overhang area alone cannot settle that question. Explain uncertain or omitted regions.
+
+Compare a practical one-piece orientation, a minor change within intent and a split. Balance reliability, support cleanup, finish, strength, visible seams and assembly effort. Favor fewer pieces when results are comparable. Honor one piece or no glue. Explain any remaining problem. Make routine decisions independently, including hidden glued joints in new designs when compatible. Explain the tradeoff and ask before restructuring an existing design or materially changing its appearance, use or expected assembly.
+
+Use `make_print_parts` for new profiled pieces or local cuts on copies of the live sources. Pass `authorized=true` for existing sources only after permission. Choose joint placement and gap for material, loads, access and removal. Pins align a glued ornament. A keyed seat locates a lift-off roof. An installed keeper can capture a slide. A snap needs room to flex, engagement behind the lip and release access when removable.
+
+Run `check_mesh` together on the new IDs. Run `check_assembly` with the base and each installation in order, carrying forward any fixed obstacles. Supply step access where tools or fingers need space. For a dice tower, sample the intended path with an envelope sized for the stated dice, including seams and joint locations. If the roof blocks the ramp, test installing it last or revise within authorization. Report a blocked or uncertain route and what would resolve it.
+
+Review the returned print poses, remaining support removal, how the original problem was addressed, installation order, alignment, retention and functional evidence. Check the affected regions again after edits. Separate estimated geometry, approved slice results and physical trials. A sampled bend cannot establish snap recovery or holding force. Use the latest passing revision and wait for fresh approval before slicing.
 
 ## Choose the checks
 

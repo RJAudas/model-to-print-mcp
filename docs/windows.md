@@ -72,7 +72,7 @@ Create `$local/demo`. Merge the [example configuration](../examples/config.examp
 
 Expand the variables yourself in TOML. Use single quotes around Windows paths. Trust only the demo folder you control. An optional skill installation consists of copying `skills/model-to-print` to `$local/demo/.agents/skills/model-to-print`. Open a new local Codex session there. Confirm the enabled tools listed in the [README](../README.md).
 
-For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all five Blender tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. Switching window focus does not redirect it. To use one configuration for several projects, see [independent Blender sessions](blender-sessions.md).
+For everyday modeling use the standard executable in the example configuration. A local test launcher can restrict access to the Print Bench even when all eight Blender tools are visible. That restriction depends on the launcher, not the release version. In a fresh session, check that inspection reports the intended file and scene. Switching window focus does not redirect it. To use one configuration for several projects, see [independent Blender sessions](blender-sessions.md).
 
 ## Updating an existing installation
 
@@ -86,7 +86,7 @@ For an installation of the former Blender Print MCP, keep the same output and st
 | Workflow skill | `blender-print` | `model-to-print` |
 | Print settings | `BLENDER_PRINT_*` | `MODEL_TO_PRINT_*` |
 
-Update the command and both configuration headings together using [the example](../examples/config.example.toml). Replace the old skill copy and open a fresh session. Add `verify_slice` to the enabled list for existing files. The five Blender tool names and the Blender-specific `BLENDER_LAB_EXE` and `BLENDER_MCP_PORT` settings are unchanged.
+Update the command and both configuration headings together using [the example](../examples/config.example.toml). Replace the old skill copy and open a fresh session. Add `verify_slice` to the enabled list for existing files. For [printable pieces](print-parts.md), enable `analyze_print_features`, `make_print_parts` and `check_assembly`. The Blender-specific `BLENDER_LAB_EXE` and `BLENDER_MCP_PORT` settings are unchanged.
 
 The server accepts the previous environment variable names for output, state, Studio and profiles. Conflicting values cause an error. If you used the previous default state folder, the server continues using it. If both default folders exist, select the active journal using `MODEL_TO_PRINT_STATE`. Keep failed motion checks attached to their original scene.
 

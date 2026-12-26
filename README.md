@@ -4,7 +4,7 @@
 
 A maker should be able to describe how a part needs to work without knowing which Blender commands to run or which slicer settings to try. An agent should be able to reuse what worked on a similar part, explain where that experience applies and catch a bad assumption before it costs another print.
 
-**Early development.** The local Model Context Protocol (MCP) server works with Blender and, optionally, Bambu Studio. It measures and checks existing meshes, generates one family of dovetail slides and prepares print files. Agents can build other shapes with their own modeling code. The server sends nothing to a printer.
+**Early development.** The local Model Context Protocol (MCP) server works with Blender and, optionally, Bambu Studio. It compares print poses, builds separate pieces with matching joints, checks assembly and prepares print files. The server sends nothing to a printer.
 
 [Windows setup](docs/windows.md) · [Feature comparison](docs/feature-comparison.md) · [Tool reference](docs/tools.md) · [Prioritized backlog](https://github.com/RJAudas/model-to-print-mcp/issues/30)
 
@@ -55,6 +55,9 @@ The request supplied the clearance. The next challenge is helping an agent choos
 | [`verify_slice`](docs/tools.md#verify-an-existing-slice) | Checks an existing editable 3MF and matching Studio slice folder for continuous walls without opening Blender or slicing again. |
 | [`prepare_stl`](docs/stl-input.md) | Checks a trusted STL against known dimensions and prepares an editable project and test slice in Studio without Blender. |
 | `inspect_scene` | Identifies the live file, scene, units, selection and object IDs. Returns evaluated mesh dimensions along world axes in millimeters for metric scenes. |
+| [`analyze_print_features`](docs/print-parts.md) | Locates unsupported starts, possible bridges and restricted support access inside a Blender mesh. |
+| [`make_print_parts`](docs/print-parts.md) | Makes pieces from new profiles or local cuts on copies of existing solids. Builds both halves of glued, seated, captured and snap joints. |
+| [`check_assembly`](docs/print-parts.md) | Checks installation in order, clearances, access and a supplied functional path before review. |
 | `create_dovetail_slide` | Saves a recovery copy and creates a matching rail and carriage with adjustable lengths and a horizontal gap per side. |
 | `check_mesh` | Checks evaluated solids and issues a job for the parts that passed together. |
 | `sample_linear_motion` | Tests a moving part against the specified fixed parts and reports overlap at each position, including the first obstruction. |

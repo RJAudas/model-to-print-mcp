@@ -23,7 +23,8 @@ def program(action, payload, claim=None):
     proof = base64.b64encode(json.dumps(claim, allow_nan=False).encode()).decode("ascii")
     folder = files(__package__ + ".blender")
     source = "\n".join(
-        folder.joinpath(n).read_text(encoding="utf8") for n in ("core.py", "lease.py")
+        folder.joinpath(n).read_text(encoding="utf8")
+        for n in ("core.py", "parts.py", "assembly.py", "lease.py")
     )
     return source + (
         f"\nresult = guarded(identity, run_request, {encoded!r}, "

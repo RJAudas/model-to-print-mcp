@@ -117,7 +117,7 @@ After a user-facing change, run the affected [session cases](../.agents/skills/t
 
 > Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
 
-Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the seven print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
+Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the ten print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
 
 Use the background environment above. Omit `--run` for prompt preparation. Only use it with permission to start and drive fresh test sessions. Supply the verified project path and a fresh worker folder for each case. Keep each case's follow-ups in the original thread.
 
