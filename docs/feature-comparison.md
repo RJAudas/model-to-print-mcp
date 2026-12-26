@@ -50,7 +50,7 @@ All the following features run through [`export_stl`](tools.md#export). Rows mar
 | Compare print orientations | Built in | Compare six bed faces for contact, overhangs and abrupt changes in solid cross-section. | High | High |
 | Review loads and narrow joints | Built in | Supply load, profile or build axes by part. Check individual roots on supported straight extrusions and reject conflicting directions. | High | High |
 | Export and verify STL copies | Built in | Rotate and bed binary print copies while preserving the assembly. Check file lengths, triangle counts and dimensions after export. | Medium | Medium |
-| Prepare an editable 3MF | Studio | Use local printer, filament and process profiles. Arrange parts with their chosen bed faces locked in a single-filament project. | High | High |
+| Prepare an editable 3MF | Studio | Use local printer, filament and process profiles. Arrange parts with their chosen bed faces locked on the default layout or [two named color plates](two-plate-export.md). | High | High |
 | Preserve process settings | Studio | Apply Arachne, wall, support and prime tower settings. Record desktop override keys after the last project rewrite. Check the desktop display separately. | High | High |
 | Test the finished project | Studio | Reopen and slice the saved copy. Verify plates, expected parts, triangle counts, dimensions, base heights and Arachne. | High | High |
 | Trace actual wall paths | Studio | Find supported inside turns layer by layer and trace separate inner and outer extrusions through each. Locate interruptions by plate, part, layer and position. | High | High |
@@ -86,7 +86,7 @@ Existing slices can be checked through MCP or the command line. The [offline gui
 
 - **Geometry.** General shape creation, holes, slots, booleans, part placement, native CAD constraints and automatic repair require another modeling route.
 - **Fit.** Arbitrary surface distances, internal gaps, running play, minimum wall thickness, rotation and screw engagement need additional measurements or tests. The reference dovetail's 0.25 mm horizontal gap per side applies to that example.
-- **Handoff.** Custom multicolor layouts need a separate workflow. The server sends nothing to a printer. Physical fit, retention, durability and strength require appropriate real-world evidence.
+- **Handoff.** Painted parts and mixed materials need a separate workflow. The server sends nothing to a printer. Physical fit, retention, durability and strength require appropriate real-world evidence.
 
 ## What the session comparison showed
 

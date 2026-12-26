@@ -12,6 +12,7 @@ from .lab import LazyLab, connect
 from .standalone import check_slice
 from .validation.session import Session
 from .validation.walls import Bends
+from .plates import ColorPlates
 
 Part = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
 Result = Annotated[CallToolResult, dict[str, object]]
@@ -232,6 +233,7 @@ async def export_stl(
     wall_bends: dict[Part, Bends] | None = None,
     approved_revision: ID | None = None,
     preview: bool = False,
+    color_plates: ColorPlates | None = None,
 ) -> Result:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
@@ -241,6 +243,10 @@ async def export_stl(
     Returned paths are relative to the configured output root.
     A refusal withholds the batch. Report it and do not substitute unchecked files
     or scripts. A revised model needs fresh mesh, required motion and slice checks.
+
+    For two colors of the configured filament, pass color_plates in plate order.
+    Give each a distinct name, color (#RRGGBB) and parts list. Assign each exported
+    part_id once. A part can request extra wall_loops. Omit for the usual export.
 
     Map part IDs to world axes. Use unsigned X, Y or Z for load_axes (keep load
     in the layer plane) and profile_axes (straight extrusion). Only build_axes
@@ -265,6 +271,7 @@ async def export_stl(
                 build_axes,
                 wall_bends,
                 approved_revision=approved_revision,
+                color_plates=color_plates,
             ),
             preview,
             job_id,
