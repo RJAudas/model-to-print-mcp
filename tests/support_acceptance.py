@@ -112,7 +112,7 @@ async def exercise(worker):
                 ]
                 assert len(box) == post["triangles"]
                 assert paths["layers"] > 10 and paths["last_z_mm"] <= paths["target_z_mm"]
-                assert paths["last_layer"] < paths["overhang_layer"]
+                assert paths["last_layer"] + 1 == paths["overhang_layer"]
             print(item["name"], len(posts), "posts", wall["support_paths"][0], flush=True)
         worker.control("move-post")
         stale = await c.call_tool("export_stl", dict(args, folder="stale"))

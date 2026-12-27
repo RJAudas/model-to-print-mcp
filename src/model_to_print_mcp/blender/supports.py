@@ -52,13 +52,12 @@ class SupportFrame:
                     return True
         return False
 
-    def exits(self, x, y, bottom, top, radius):
-        # Sweep the post's full cross section to the outside after bed removal.
-        # A free ray through a narrow vent does not establish a removal route.
-        half = radius + 0.1
-        for i, sign in ((0, 1), (0, -1), (1, 1), (1, -1), (2, -1)):
-            low = [x - half, y - half, bottom]
-            high = [x + half, y + half, top]
+    def exits(self, x, y, bottom, shoulder, top, radius, tip):
+        # Sweep the body and the narrower rib along the same removal route.
+        # A full-width box up to the tip would intersect a sloping roof.
+        def clear(i, sign, width, depth, start, end):
+            low = [x - width, y - depth, start]
+            high = [x + width, y + depth, end]
             if sign == 1:
                 high[i] = self.hi[i] + 1
             else:
@@ -73,7 +72,13 @@ class SupportFrame:
                 high[2],
             )
             sweep = BVHTree.FromPolygons(vertices, faces)
-            if not self.tree.overlap(sweep):
+            return not self.tree.overlap(sweep)
+
+        half = radius + 0.1
+        for i, sign in ((0, 1), (0, -1), (1, 1), (1, -1), (2, -1)):
+            if clear(i, sign, half, half, bottom, shoulder) and clear(
+                i, sign, tip, radius, shoulder, top
+            ):
                 yield i, sign
 
     def propose(self, p, radius):
@@ -81,10 +86,16 @@ class SupportFrame:
         if any(v - radius < self.lo[i] or v + radius > self.hi[i] for i, v in enumerate((x, y))):
             return None
         down = Vector((0, 0, -1))
+        tip = min(0.24, radius / 2)
+        # The extruded rib is narrow in X but spans the full depth in Y.
         contacts = []
+        footprint = []
         floors = []
-        for a, b in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
-            point = Vector((x + a * radius, y + b * radius, max(0, z - radius - self.layer)))
+        samples = [(0, 0)] + [
+            (dx, dy) for dx in (-radius, -tip, tip, radius) for dy in (-radius, radius)
+        ]
+        for dx, dy in samples:
+            point = Vector((x + dx, y + dy, max(0, z - radius - self.layer)))
             roof, normal, _, _ = self.tree.ray_cast(point, -down)
             floor, foot, _, _ = self.tree.ray_cast(point, down)
             if (
@@ -94,23 +105,29 @@ class SupportFrame:
                 or (floor is not None and foot.z <= 0)
             ):
                 return None
-            contacts.append(roof.z)
+            if abs(dx) <= tip:
+                contacts.append(roof.z)
+            footprint.append(roof.z)
             floors.append(floor.z if floor is not None else 0)
         if max(floors) - min(floors) > self.layer:
             return None
         base = max(floors)
         # Keep the shells separate in the STL. The last sliced layer forms
         # a narrow breakaway edge under the target and above a raised floor.
-        bottom = base + 0.1 * self.layer if base > 0.001 else 0
-        top = min(contacts) - 0.1 * self.layer
-        if top <= bottom + 2 * self.layer:
+        gap = 0.1 * self.layer
+        bottom = base + gap if base > 0.001 else 0
+        top = min(contacts) - gap
+        shoulder = min(footprint) - gap - self.layer
+        if shoulder <= bottom + self.layer:
             return None
-        routes = list(self.exits(x, y, bottom, top, radius))
+        routes = list(self.exits(x, y, bottom, shoulder, top, radius, tip))
         if not routes:
             return None
         return {
             "center_mm": [x - self.lo[0], y - self.lo[1]],
             "half_width_mm": radius,
+            "tip_half_width_mm": tip,
+            "shoulder_mm": shoulder,
             "base_mm": bottom,
             "top_mm": top,
             "target_z_mm": min(contacts),
@@ -152,7 +169,7 @@ class SupportFrame:
                 self.posts.append(post)
                 return
         return unresolved(
-            "No clear base and full-width exit for a removable post. "
+            "No removable post fits the base, underside and exit. "
             "Check the opening, change the orientation or revise this feature."
         )
 
@@ -198,9 +215,9 @@ class SupportFrame:
         x, y = (v + self.lo[i] for i, v in enumerate(post["center_mm"]))
         r = post["half_width_mm"]
         low, high = post["base_mm"], post["top_mm"]
-        # Extrude the side profile across the post. Thin end ribs make
-        # contact for one layer. A post starting on the bed has a flat foot.
-        tip = min(0.24, r / 2)
+        # The top rib can extend past a low shoulder under a sloped roof.
+        tip = post["tip_half_width_mm"]
+        shoulder = post["shoulder_mm"]
         edge = self.layer
         points = (
             [(-r, low), (r, low)]
@@ -215,12 +232,12 @@ class SupportFrame:
             ]
         )
         points += [
-            (r, high - edge),
-            (tip, high - edge),
+            (r, shoulder),
+            (tip, shoulder),
             (tip, high),
             (-tip, high),
-            (-tip, high - edge),
-            (-r, high - edge),
+            (-tip, shoulder),
+            (-r, shoulder),
         ]
         return extrusion(self.world((x, y, 0)), self.x, self.z, -self.y, points, -r, r)
 

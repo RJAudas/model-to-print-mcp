@@ -75,6 +75,8 @@ def proof(change="", height=0.2):
                 "name": "post",
                 "center_mm": [4, 3],
                 "half_width_mm": 1,
+                "tip_half_width_mm": 0.24,
+                "shoulder_mm": 0.58,
                 "base_mm": 0.21,
                 "top_mm": 0.78,
                 "target_z_mm": 0.8,
@@ -82,9 +84,19 @@ def proof(change="", height=0.2):
             }
         ],
     }
-    lines = ["G90", "M83"]
-    for i in range(1, 6):
-        move = "G1 X15 Y24.8 E.1"
+    if change == "short":
+        plan["posts"][0].update(shoulder_mm=0.38, top_mm=0.58)
+    lines = ["G90", "M83", "; LINE_WIDTH: 0.48"]
+    for i in range(1, 7):
+        x = 15
+        if i == 4 and change == "tip_shift":
+            x = 15.6
+        if i == 5:
+            if change == "edge":
+                x = 15.42
+            elif change == "separated":
+                x = 15.6
+        move = f"G1 X{x} Y24.8 E.1"
         label, feature = 7, "Outer wall"
         if i == 2 and change == "unclassified":
             feature = "Inner wall"
@@ -113,9 +125,11 @@ def proof(change="", height=0.2):
             )
         else:
             lines.extend([f"; OBJECT_ID: {label}", f"; FEATURE: {feature}"])
-        lines.append("G1 X25 Y23.2" if i == 3 and change == "shift" else "G1 X15 Y23.2")
+        lines.append("G1 X25 Y23.2" if i == 3 and change == "shift" else f"G1 X{x} Y23.2")
         if i == 3 and change == "wipe":
             lines.append("; WIPE_START")
+        if (change == "roof_gap" and i == 5) or (change == "short" and i == 4):
+            continue
         if change != "late" or i >= 4:
             lines.append(move)
     return verify_posts({"7": part}, {"slot": plan}, lines, height)["slot"][0]
@@ -131,6 +145,15 @@ def test_model_paths_only_inside_open_interval():
 
 def test_tip_can_continue_the_same_objects_outer_wall_across_layers():
     assert proof("inherited") == proof()
+
+
+def test_tip_must_reach_the_overhang_on_the_next_layer():
+    assert proof("edge")["overhang_layer"] == 5
+    for change in ("short", "roof_gap", "separated"):
+        with pytest.raises(ValueError, match="no contact"):
+            proof(change)
+    with pytest.raises(ValueError, match="missing model extrusion"):
+        proof("tip_shift")
 
 
 @pytest.mark.parametrize(
