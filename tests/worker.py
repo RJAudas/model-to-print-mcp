@@ -17,10 +17,14 @@ from model_to_print_mcp.quiet import command
 from model_to_print_mcp.watch import Watch
 
 HERE = Path(__file__).resolve().parent
+POSE_CASES = {"P1": "Wolf", "P2": "Knight", "P3": "Knight", "P4": "Dragon"}
 TOOLS = [
     "inspect_scene",
     "check_mesh",
     "analyze_print_features",
+    "inspect_pose",
+    "rig_model",
+    "pose_model",
     "make_print_parts",
     "check_assembly",
     "create_dovetail_slide",
@@ -109,11 +113,19 @@ def offline(root):
                     setup = Watch(view, proc).instructions()["custom_script_setup"]
                     (view / "setup.py").write_text(setup, encoding="utf8")
                     opts["env"]["MTP_TEST_WATCH"] = str(view)
+                    opts["env"]["MTP_TEST_POSE"] = str(root / "temp")
                     subprocess.run(
                         command(args, root / "launch.jsonl"), **opts, check=True, timeout=120
                     )
                     if proc.wait(timeout=30):
                         raise RuntimeError("Background preview check failed.")
+                    # Reopen the maker's saved copy in a fresh process with no in-memory IDs.
+                    subprocess.run(
+                        command([*args, "--", "--reopen-pose"], root / "reopen.jsonl"),
+                        **opts,
+                        check=True,
+                        timeout=35,
+                    )
                 finally:
                     if proc.poll() is None:
                         proc.kill()
@@ -177,6 +189,11 @@ class Worker:
             if name in os.environ:
                 self.env[name] = os.environ[name]
         script = "prepare_bench.py" if self.case == "bench" else "prepare_demo.py"
+        builder = (
+            HERE / "pose_fixture.py"
+            if self.case in POSE_CASES
+            else HERE.parent / "examples" / script
+        )
         with blender(root) as (base, opts):
             (root / "exports").mkdir()
             (root / "state").mkdir()
@@ -185,7 +202,7 @@ class Worker:
                 *base,
                 "--offline-mode",
                 "--python",
-                str(HERE.parent / "examples" / script),
+                str(builder),
                 "--",
                 str(self.path),
             ]
@@ -206,6 +223,13 @@ class Worker:
                             "pid"
                         ]
                     scene = "Print Bench" if self.case == "bench" else "SlideDemo"
+                    if self.case in POSE_CASES:
+                        scene = "Pose Bench"
+                        if (
+                            initial["active"] != POSE_CASES[self.case]
+                            or len(initial["objects"]) != 2
+                        ):
+                            raise RuntimeError("Unexpected character fixture.")
                     if (
                         self.pid != expected
                         or initial["scene"] != scene

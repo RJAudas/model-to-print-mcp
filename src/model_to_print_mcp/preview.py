@@ -1,5 +1,7 @@
 """Offscreen diagnostic projections from checked triangles and actual extrusion paths."""
 
+import base64
+import zlib
 from collections import Counter
 from io import BytesIO
 from math import ceil, sqrt
@@ -193,7 +195,39 @@ def model(image, d, v):
         )
 
 
+def character_picture(view):
+    n = view["size"]
+    rgb = zlib.decompress(base64.b64decode(view["rgb"], validate=True))
+    panel = Image.frombytes("RGB", (n, n), rgb)
+    d = ImageDraw.Draw(panel)
+    for name, a, b in view["guides"]:
+        d.line([tuple(a), tuple(b)], fill=INK, width=5)
+        d.line([tuple(a), tuple(b)], fill="#ffe05c", width=2)
+        x, y = a
+        d.ellipse((x - 3, y - 3, x + 3, y + 3), fill="#ffe05c", outline=INK)
+        d.text(
+            (x + 5, y - 10),
+            name,
+            font=ImageFont.load_default(size=12),
+            fill=INK,
+            stroke_width=2,
+            stroke_fill="white",
+        )
+    card = Image.new("RGB", (n, n + 84), "white")
+    card.paste(panel, (0, 40))
+    draw = ImageDraw.Draw(card)
+    label(draw, 12, 12, view["view"].replace("_", " ").upper(), 16)
+    label(draw, n - 155, 13, f"{view['span_mm']:.4g} mm across", 14, TEAL)
+    center = ", ".join(f"{x:.4g}" for x in view["center_mm"])
+    label(draw, 12, n + 53, f"Center XYZ  ({center}) mm", 14, MUTED)
+    out = BytesIO()
+    card.save(out, "PNG")
+    return out.getvalue()
+
+
 def render(kind, view):
+    if kind.startswith("character_"):
+        return character_picture(view)
     image = Image.new("RGB", (900, 510), PAPER)
     draw = ImageDraw.Draw(image)
     if kind.startswith("walls_"):

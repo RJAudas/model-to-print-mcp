@@ -52,7 +52,7 @@ def test_stdio_without_blender_lab_or_studio(tmp_path):
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            assert len(tools) == 10 and tools["verify_slice"].annotations.readOnlyHint
+            assert len(tools) == 13 and tools["verify_slice"].annotations.readOnlyHint
             assert tools["analyze_print_features"].annotations.readOnlyHint
             assert tools["prepare_stl"].annotations.readOnlyHint is False
             for attempt in range(2):

@@ -301,6 +301,11 @@ def switch_project(target, temp):
 
 
 def main():
+    from poses import check_poses, reopen_pose
+
+    if sys.argv[-1] == "--reopen-pose":
+        reopen_pose(run, Path(os.environ["MTP_TEST_POSE"]))
+        return
     scene = bpy.context.scene
     scene.name = "SlideDemo"
     scene.unit_settings.system = "METRIC"
@@ -317,6 +322,7 @@ def main():
             from watch_preview import build
 
             build(Path(folder), cube, run, sweep)
+        check_poses(run, rejects, temp, cube, os.environ.get("MTP_TEST_POSE"))
 
 
 if __name__ == "__main__":

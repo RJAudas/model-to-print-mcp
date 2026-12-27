@@ -82,7 +82,7 @@ class Session:
                 raise
             status = (
                 "Write outcome unknown. Do not retry. "
-                if action in ("create", "stage", "make_parts")
+                if action in ("create", "stage", "make_parts", "rig_model", "pose_model")
                 else ""
             )
             raise RuntimeError(status + "Check Lab and inspect again. " + str(exc)) from exc
@@ -214,6 +214,38 @@ class Session:
                 analyze, part, data["geometry"], layer_mm, (axes or {}).get(key)
             )
             result[key] = dict(part, **report)
+        return result
+
+    async def character(self, action, target_id, **kwargs):
+        self.target(target_id)
+        if action in ("rig_model", "pose_model"):
+            recovery = self.state / "recovery"
+            recovery.mkdir(exist_ok=True)
+            kwargs["recovery"] = str(recovery)
+        result = await self.request(action, **kwargs)
+        if action == "inspect_pose":
+            pictures = result.pop("_pictures")
+            evidence = current.get()
+            result["views"] = []
+            for i, picture in enumerate(pictures):
+                evidence.views[f"character_{i}"] = picture
+                result["views"].append(
+                    {k: v for k, v in picture.items() if k not in ("rgb", "guides")}
+                )
+        else:
+            if not (
+                result.get("controls") and result.get("pose_revision") and result.get("model_ids")
+            ):
+                self.jobs.clear()
+                raise ValueError("Incomplete pose result. Inspect before making another edit.")
+            # A bone may influence more than the mesh selected on inspection.
+            changed = set(result["model_ids"])
+            for key, job in list(self.jobs.items()):
+                participants = set(job["parts"])
+                for check in ("motion", "assembly"):
+                    participants.update((job.get(check) or {}).get("fingerprints", {}))
+                if changed & participants:
+                    self.jobs.pop(key)
         return result
 
     async def make_parts(self, target_id, sources, blanks, cuts, joints, collection, authorized):

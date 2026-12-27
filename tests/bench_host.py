@@ -25,7 +25,20 @@ def observe():
     layer = bpy.context.view_layer
     layer.update()
     graph = bpy.context.evaluated_depsgraph_get()
+    observations = {}
+    if bpy.context.scene.name == "Pose Bench":
+        for obj in layer.objects:
+            current = obj.evaluated_get(graph)
+            if obj.type == "ARMATURE":
+                observations[obj.name] = {
+                    b.name: list(b.head) + list(b.tail) for b in current.pose.bones
+                }
+            elif obj.type == "MESH":
+                # Independent evaluation kept outside the client and its skill.
+                points = [list(current.matrix_world @ v.co) for v in current.data.vertices]
+                observations[obj.name] = points
     return {
+        "posed": observations,
         "pid": os.getpid(),
         "file": bpy.data.filepath,
         "version": bpy.app.version_string,

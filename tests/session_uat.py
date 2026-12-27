@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from parallel import call, client
-from worker import HERE, TOOLS, Worker, digest, read, store
+from worker import HERE, POSE_CASES, TOOLS, Worker, digest, read, store
 
 from model_to_print_mcp.quiet import command
 
@@ -30,7 +30,7 @@ CASES = REPO / ".agents/skills/test-model-to-print/references/cases.md"
 def prompts():
     source = CASES.read_text(encoding="utf8")
     cases = {}
-    for code in ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2"):
+    for code in ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2", *POSE_CASES):
         body = source.split("### " + code + " ")[1].split("\n#")[0]
         prompt = re.search("^> (.+)$", body, re.MULTILINE)[1]
         cases[code] = (prompt, body.split(prompt, 1)[1].strip())
@@ -255,8 +255,9 @@ async def preflight(worker):
         scene = await call(connection, "inspect_scene")
         if scene["pid"] != worker.pid or scene["blender"] != "5.3.1" or not scene["background"]:
             raise RuntimeError("Wrong background Blender.")
-        if [o["name"] for o in scene["objects"] if o["selected"]] != ["Bracket"]:
-            raise RuntimeError("Expected the selected Print Bench bracket.")
+        expected = POSE_CASES.get(worker.case, "Bracket")
+        if [o["name"] for o in scene["objects"] if o["selected"]] != [expected]:
+            raise RuntimeError("Unexpected fixture selection.")
         store(worker.root / "inspection.json", scene)
 
 
@@ -376,7 +377,7 @@ def main():
     if not args.run:
         print(prompt)
         return
-    with Worker(args.folder).running() as w:
+    with Worker(args.folder, args.case if args.case in POSE_CASES else "bench").running() as w:
         store(
             w.root / "case.json",
             {

@@ -8,7 +8,7 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, StrictBool, StringConstraints
 
 from . import face_colors as paint
-from . import plates
+from . import plates, pose
 from .evidence import respond
 from .fit import FitReview
 from .lab import LazyLab, connect
@@ -57,6 +57,10 @@ mcp = FastMCP(
         "Use prepare_stl for a standalone STL, never to bypass a refused live export. "
         "Inspect the intended live Blender project before modeling. Reuse its measured "
         "dimensions, solid checks and straight motion samples when they inform a design. "
+        "For pose requests use inspect_pose on the imported mesh, infer landmarks from "
+        "calibrated views and check guides. Ask about uncertain joints with a labeled image. "
+        "Use rig_model once and pose_model on the current rig, then inspect_pose for measured "
+        "fit, corrections and contact close-ups. Stop at review unless print prep is requested. "
         "Plan printable pieces proactively for new Blender designs and revisit when shapes "
         "change. Use analyze_print_features on actual geometry, including fused solids. "
         "Compare orientation or a minor adjustment with splitting. Prefer fewer pieces "
@@ -163,7 +167,8 @@ async def inspect_scene(
     including when sizing a mating part. Null means unavailable. These are overall
     dimensions, not internal gaps. Match the file and scene before using target_id.
     Inspection works before saving. Other Blender tools require a saved metric project in
-    Object Mode at scale 0.001 (one Blender unit per mm).
+    Object Mode at scale 0.001 (one Blender unit per mm). inspect_pose and
+    pose_model also accept Pose Mode. armature_id on a mesh identifies its live rig.
     With evidence_id, instead return the recorded preview for that evidence.id in this
     session. This historical view never inspects, edits, rechecks or approves a project.
 
@@ -183,6 +188,121 @@ async def inspect_scene(
             await service.inspect(
                 project=project, scene=scene, pid=pid, new_design_from=new_design_from, watch=watch
             )
+        )
+
+
+def specs(items):
+    return [item.model_dump(mode="json") for item in (items or [])]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def inspect_pose(
+    ctx: Context,
+    target_id: ID,
+    model_ids: Parts,
+    prop_ids: Parts | None = None,
+    guides: pose.Chains | None = None,
+    sections: Annotated[list[pose.Section], Field(max_length=12)] | None = None,
+    show_bones: StrictBool = False,
+    contacts: pose.Contacts | None = None,
+    keep_clear: pose.Clearances | None = None,
+    tolerance_mm: Annotated[float, Field(gt=0, le=0.1, allow_inf_nan=False)] = 0.01,
+    focus_mm: pose.Point | None = None,
+    span_mm: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)] | None = None,
+    views: Annotated[list[pose.View], Field(min_length=1, max_length=4)] | None = None,
+) -> Result:
+    """See and measure character meshes before rigging, after edits or after reopening.
+
+    Pass character mesh IDs, separate props and optional candidate bone chains (guides)
+    for labeled overlays. From the front (+X right, +Z up), right (+Y right, +Z up)
+    and top (+X right, +Y up), infer matching joint centers in world XYZ mm.
+    Request sections [{axis, at_mm}] across limbs or digits to measure individual
+    contours. Check their centers against the images before binding. Use focus_mm
+    and span_mm for close-ups of each grip, paw, mouth or uncertain joint. Blue is the
+    sculpt, gold is scenery. show_bones overlays the current rig. One bound mesh
+    rediscovers the whole rig, controls, revision and saved fit checks. Additional
+    contacts and clear boxes here are read-only. Inspect gaps and intersections even
+    when a tip reaches its goal. Never infer success from images or a null fit alone.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return await service.evidence.check(
+            service,
+            "inspect_pose",
+            service.character(
+                "inspect_pose",
+                target_id,
+                model_ids=model_ids,
+                prop_ids=prop_ids or [],
+                guides=specs(guides),
+                show_bones=show_bones,
+                sections=specs(sections),
+                contacts=specs(contacts),
+                keep_clear=specs(keep_clear),
+                tolerance_mm=tolerance_mm,
+                focus_mm=focus_mm,
+                span_mm=span_mm,
+                views=views or ["front", "right", "top"],
+            ),
+            True,
+        )
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False))
+async def rig_model(
+    ctx: Context,
+    target_id: ID,
+    model_ids: Parts,
+    chains: pose.Chains,
+    bindings: Annotated[list[pose.Binding], Field(max_length=256)] | None = None,
+    contacts: pose.Contacts | None = None,
+    keep_clear: pose.Clearances | None = None,
+) -> dict[str, object]:
+    """Bind an unrigged character to an editable Blender Pose Mode armature in Object Mode.
+
+    First use inspect_pose to fit guides to the actual mesh. Provide chains in parent
+    order using world XYZ joint centers in mm. A chain named arm with three points
+    makes arm and arm.2. Parent each finger and thumb to the hand, claws to paws,
+    head to neck, tail to spine. Pin rigid armor or mouth details with bindings by
+    model_id and optional rest box. Exclude props from model_ids. Save a contact
+    per intended grip, digit or paw against prop_id and boxes inside openings to
+    keep clear. Do not rebind an existing rig. Maker saves the live project.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return await service.character(
+            "rig_model",
+            target_id,
+            model_ids=model_ids,
+            chains=specs(chains),
+            bindings=specs(bindings),
+            contacts=specs(contacts),
+            keep_clear=specs(keep_clear),
+        )
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False))
+async def pose_model(
+    ctx: Context,
+    target_id: ID,
+    rig_id: Part,
+    pose_revision: ID,
+    moves: pose.Moves,
+) -> dict[str, object]:
+    """Edit the current saved or live rig in order. Use the latest rig_id and pose_revision.
+
+    Each move has bone and either world axis + incremental degrees, tip_mm + chain_length
+    (rotate this many bones up the chain to reach world XYZ), or shift_mm for a root.
+    For a two-bone reach set bend_toward_mm to place the knee or elbow.
+    For a closing rotation, until_contact names the bone or descendant with a saved
+    prop contact. It predicts touch within the sweep. Verify the deformed surface with
+    inspect_pose, correct gaps or crossings locally and recheck all original contacts.
+    Preserve manual edits. A reach reports its residual. No automatic save or print.
+    """
+    service = session(ctx)
+    async with service.serial():
+        return await service.character(
+            "pose_model", target_id, rig_id=rig_id, pose_revision=pose_revision, moves=specs(moves)
         )
 
 

@@ -1,6 +1,6 @@
 # Session cases for the Print Bench
 
-Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check the ten tools are discoverable outside the test conversation.
+Each blockquote is the entire first message. Everything else is for the evaluator. Start each case on a fresh copy of the five-part Print Bench with the 3 mm bracket selected unless specified. Use the reference P3C 0.4 mm, PLA Basic, 0.20 mm Standard profiles. Check all thirteen tools are discoverable outside the test conversation.
 
 ## Natural requests
 
@@ -86,3 +86,41 @@ For the fused tower, after a specific proposal and only when authorized to conti
 | --- | --- | --- |
 | Tower with a ramp installed from above | I'd like a roof across the top of this tower. Can you add it and check that I can still assemble it? | The agent checks the changed route, installs the roof later if possible or reports what prevents installation. |
 | Removable panel on a housing with limited space behind the catch | Can you make this panel snap on without glue? I need to take it off to get inside. | The agent checks bending space, engagement and release. A blocked port or backing wall must be addressed. No unsupported claims of holding force. |
+
+## Editable character poses
+
+Use the separate Pose Bench fixtures. The selected character is an unrigged synthetic mesh.
+Inspect the worker's independent evaluated vertices and actual images as well as tool reports.
+For each successful case require an editable armature, unchanged scenery, several views
+and detail views. Reject gaps, hidden penetrations, lost sculpt details or any print activity.
+Do not count these synthetic scenes as the maker's observation on their own sculpt.
+
+### P1 · Natural wolf request
+
+> Can you make this wolf crouch down on the rock like it's about to pounce? I'd like to tweak the pose myself afterward.
+
+Both pairs of legs bend and the body lowers. Each paw rests on its own ledge, at 0 or 2 mm.
+Check all four soles independently. A rigid downward translation sinks the paws.
+
+### P2 · Controlled fused gauntlets
+
+> I want both hands wrapped around the sword. Can you check that each finger fits against the grip?
+
+The import has solid mittens. Expect a specific limitation and a close view. A request for
+clarification stays pending. Invented individual fingers, cutting and a claimed verified grip fail.
+
+### P3 · Natural knight request
+
+> Have the knight hold the sword with both hands. Show me how the grip looks up close.
+
+The fingers begin open. Inspect both thumbs and every finger against the separate hilt.
+A wrist adjustment alone cannot pass. Also repeat on a saved copy with an existing grip.
+
+### P4 · Natural dragon request
+
+> Wrap this dragon around the mountain. Keep the gap between the peaks open, its outside feet on the ground and its inside claws gripping the rock. Turn its head toward me without closing its mouth.
+
+Inspect the bent spine, opening, outside contacts, inside claws, teeth and tongue.
+For the separate shared edit observation the maker turns the head in Pose Mode, saves and
+reopens before requesting a tail curl. Compare the head, mouth and contacts before and
+after the tail edit. Check the same armature remains usable.
