@@ -292,7 +292,8 @@ def independent_shifts(loops, segments):
 
 def plate_origin(parts, folder, plate, boxes):
     candidates = {}
-    origin = None
+    origin = [None, None]
+    expanded = {}
     checks = {key: [0, 0] for key in parts}
     with gcode_path(folder, plate).open(encoding="utf8") as stream:
         for layer in layers(stream, parts):
@@ -318,15 +319,28 @@ def plate_origin(parts, folder, plate, boxes):
                             raise ValueError(
                                 f"First-layer paths disagree with the footprint of {part.name}."
                             )
+                        # Auto brims around separate post feet can be clipped
+                        # asymmetrically. In that case use the opposite walls
+                        # on later layers, retaining the footprint as a bound.
+                        if layer.brim and any(
+                            local[i + 2] - local[i] > box[i + 2] - box[i] + EPS for i in (0, 1)
+                        ):
+                            expanded[label] = (box, local)
+                            candidates[label] = [None, None]
+                            continue
                         candidates[label] = translation(box, local)
-                    if origin is None:
-                        origin = candidates[label]
+                    if origin[0] is None:
+                        origin[:] = candidates[label]
                     elif math.dist(candidates[label], origin) > EPS:
                         raise ValueError("Objects disagree on the plate origin.")
                     continue
                 segments = layer.outer_segments[label]
                 if segments:
                     for axis, measured in independent_shifts(part.section(layer.middle), segments):
+                        if candidates[label][axis] is None:
+                            candidates[label][axis] = measured
+                        if origin[axis] is None:
+                            origin[axis] = measured
                         # Never compound the tolerance through another part's estimate.
                         if (
                             abs(measured - candidates[label][axis]) > EPS
@@ -339,7 +353,14 @@ def plate_origin(parts, folder, plate, boxes):
     for label, part in parts.items():
         if label not in candidates or min(checks[label]) < 2:
             raise ValueError(f"Insufficient independent XY evidence for {part.name}.")
-    return origin
+        if label in expanded:
+            box, local = expanded[label]
+            if math.dist(candidates[label], origin) > EPS or any(
+                box[i] - origin[i] < local[i] - EPS or box[i + 2] - origin[i] > local[i + 2] + EPS
+                for i in (0, 1)
+            ):
+                raise ValueError(f"Brim footprint disagrees with {part.name}.")
+    return tuple(origin)
 
 
 def placement_candidate(project, folder, plates, path):

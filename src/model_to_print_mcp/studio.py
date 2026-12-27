@@ -96,16 +96,24 @@ def editable(source, target, color_plates=None):
             out.writestr(entry, data)
 
 
-def validate_slice(folder, records, plates):
+def validate_slice(folder, records, plates, *, blender=False):
     """Check the export contract in the same plate order as placement verification."""
     pending = {Path(f["path"]).name: f for f in records}
     for plate in plates:
         if plate.get("warning_message") != "":
             raise SliceError("Studio reported a warning. Review the plate before exporting.")
         with checking(plate), gcode_path(folder, plate).open(encoding="utf8") as fp:
-            arachne = any(line.strip() == "; wall_generator = arachne" for line in fp)
-        if not arachne:
+            config = {
+                line.strip()
+                for line in fp
+                if line.startswith(("; wall_generator =", "; enable_support ="))
+            }
+        if "; wall_generator = arachne" not in config:
             raise SliceError("Studio did not slice with Arachne.")
+        if blender and {line for line in config if line.startswith("; enable_support")} != {
+            "; enable_support = 0"
+        }:
+            raise SliceError("Could not confirm slicer support generation is off.")
         for obj in plate["objects"]:
             with checking(plate):
                 item = pending.pop(obj["name"], None)
@@ -126,7 +134,15 @@ def validate_slice(folder, records, plates):
 
 
 def prepare_copy(
-    work, source, inputs, reference, rear_seam, color_plates=None, thumbnails=None, paint=None
+    work,
+    source,
+    inputs,
+    reference,
+    rear_seam,
+    color_plates=None,
+    thumbnails=None,
+    paint=None,
+    blender=False,
 ):
     candidate = work / ("rear.3mf" if rear_seam else "reopen.3mf")
     overrides = {
@@ -136,7 +152,12 @@ def prepare_copy(
         if part.wall_loops
     }
     prepare_project(
-        source, candidate, coupon=reference, rear_seam=rear_seam, object_walls=overrides
+        source,
+        candidate,
+        coupon=reference,
+        rear_seam=rear_seam,
+        object_walls=overrides,
+        blender=blender,
     )
     with ZipFile(candidate) as z:
         settings = json.loads(z.read(SETTINGS))
@@ -156,7 +177,7 @@ def prepare_copy(
         ):
             raise SliceError("Check the draft project profile IDs and layer height.")
         keys = set(settings["different_settings_to_system"][0].split(";"))
-        expected = _settings(inputs["process"], reference)
+        expected = _settings(inputs["process"], reference, blender=blender)
         if rear_seam:
             expected["seam_position"] = "back"
         if not expected.keys() <= keys or any(settings[k] != v for k, v in expected.items()):
@@ -174,15 +195,16 @@ def make_project(
     before_slice=None,
     color_plates=None,
     paint=None,
+    blender=False,
 ):
-    args = (batch, folder, records, parts, wall_bends, before_slice, color_plates, paint)
+    args = (batch, folder, records, parts, wall_bends, before_slice, color_plates, paint, blender)
     if setting("STUDIO") and setting("PROFILES"):
         with slot():
             return _project(*args)
     return _project(*args)
 
 
-def _project(batch, folder, records, parts, wall_bends, before_slice, color_plates, paint):
+def _project(batch, folder, records, parts, wall_bends, before_slice, color_plates, paint, blender):
     """Only the operator's trusted configuration can select the executable or presets."""
     for item in records:
         pose = item["orientation"]
@@ -219,7 +241,9 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
     reference = reference_coupon(records, parts, inputs)
     resolved = work / "process.json"
     try:
-        resolved.write_text(json.dumps(prepare(profile, coupon=reference)), encoding="utf8")
+        resolved.write_text(
+            json.dumps(prepare(profile, coupon=reference, blender=blender)), encoding="utf8"
+        )
     except (ValueError, TypeError, OSError, OverflowError):
         raise SliceError("Check the resolved Studio process profile.") from None
     source = work / "editable.3mf"
@@ -284,11 +308,11 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
             names = [obj["name"] for p in plates for obj in p["objects"]]
             if sorted(names) != sorted(Path(r["path"]).name for r in draft_records):
                 raise SliceError("Studio did not slice the complete batch.")
-            for plate in validate_slice(draft, draft_records, plates):
+            for plate in validate_slice(draft, draft_records, plates, blender=blender):
                 check_member(archive, gcode_path(draft, plate))
         editable(path, source, color_plates)
         candidate, settings, project_hash = prepare_copy(
-            work, source, inputs, reference, False, color_plates, thumbnails, paint
+            work, source, inputs, reference, False, color_plates, thumbnails, paint, blender
         )
 
     def inspect_copy(name, candidate, settings, project_hash):
@@ -321,7 +345,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                         check_layout(
                             z, color_plates, inputs["filament"], sliced=True, thumbnails=thumbnails
                         )
-                return validate_slice(test, records, plates)
+                return validate_slice(test, records, plates, blender=blender)
 
             reports = verify_walls(
                 candidate,
@@ -331,6 +355,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
                 archive_path=archive,
                 since=since,
                 validate=validate,
+                supports={Path(r["path"]).name: r["supports"] for r in records if "supports" in r},
             )
             # The extra fixed-cut coupon check requires both parts on one bed.
             if reference and not color_plates and check(test, since=since, coupon=reference):
@@ -359,7 +384,7 @@ def _project(batch, folder, records, parts, wall_bends, before_slice, color_plat
         adjusted = True
         with stage_errors(work, "rear preparation", records):
             candidate, settings, project_hash = prepare_copy(
-                work, source, inputs, reference, True, color_plates, thumbnails, paint
+                work, source, inputs, reference, True, color_plates, thumbnails, paint, blender
             )
         reports, by_name, hashes = inspect_copy("rear", candidate, settings, project_hash)
     for item in records:

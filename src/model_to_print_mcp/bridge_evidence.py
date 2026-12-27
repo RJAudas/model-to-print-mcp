@@ -29,18 +29,27 @@ class Bead:
     tool: int | None
 
 
-def deposits(lines):
+def deposits(lines, *, inherit_outer=False):
     """Group uninterrupted model extrusions. Keep support and unknown paths separate."""
     point = (None, None)
     relative_e = wiping = False
     absolute_xy = True
     index = 0
     label = feature = run = width = tool = None
+    prior_outer = None
     paths = []
     top = actual_z = None
     for raw in lines:
         line = raw.strip()
         if line == "; CHANGE_LAYER":
+            # Studio can omit a repeated Outer wall marker when the next
+            # layer begins on the same object's last wall. Its stop/start
+            # markers straddle the layer change. Never join the two paths.
+            prior_outer = (
+                label
+                if inherit_outer and paths and paths[-1][:2] == (label, "outer wall")
+                else None
+            )
             if index:
                 yield index, top, paths
             index += 1
@@ -53,10 +62,16 @@ def deposits(lines):
             width = float(line.split(":")[-1])
         elif line.startswith(("; OBJECT_ID:", "; start printing object,")):
             label = line.rsplit(":", 1)[-1].strip()
-            feature = run = None
+            if label != prior_outer:
+                prior_outer = None
+            feature = "outer wall" if prior_outer else None
+            run = None
         elif line.startswith("; stop printing object"):
+            if label:
+                prior_outer = None
             label = feature = run = None
         elif line.startswith("; FEATURE:"):
+            prior_outer = None
             feature = line.split(":", 1)[1].strip().casefold()
             run = None
         elif line.startswith(("; WIPE_START", "; WIPE_END")):

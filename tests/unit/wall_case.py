@@ -108,7 +108,13 @@ def companion(path, *, boxes=None, alter=None, studio=False):
 
 
 def gcode(interrupt="", affected=2, *, count=4):
-    lines = [f"; total layer number: {count}", "; wall_generator = arachne", "G90", "M83"]
+    lines = [
+        f"; total layer number: {count}",
+        "; wall_generator = arachne",
+        "; enable_support = 0",
+        "G90",
+        "M83",
+    ]
     for i in range(1, count + 1):
         lines.extend(
             [

@@ -24,7 +24,7 @@ def program(action, payload, claim=None):
     folder = files(__package__ + ".blender")
     source = "\n".join(
         folder.joinpath(n).read_text(encoding="utf8")
-        for n in ("core.py", "parts.py", "assembly.py", "lease.py")
+        for n in ("core.py", "parts.py", "assembly.py", "supports.py", "lease.py")
     )
     return source + (
         f"\nresult = guarded(identity, run_request, {encoded!r}, "
@@ -68,7 +68,9 @@ class Lab:
     async def call(self, action, *, claim=None, **payload):
         evidence = current.get()
         capture = (
-            evidence and action in ("check", "motion") and evidence.source["check"] != "export"
+            evidence
+            and action in ("check", "motion", "model_supports")
+            and evidence.source["check"] != "export"
         )
         if capture:
             payload["capture"] = True
@@ -76,9 +78,15 @@ class Lab:
         async with asyncio.timeout(70):
             reply = await self.session.call_tool(LIVE_TOOL, {"code": source})
         result = unpack(reply)
-        if capture and (view := result.pop("_view", None)):
-            view["names"] = {k: part["name"] for k, part in result["parts"].items()}
-            evidence.model(view)
+        if capture:
+            if action == "model_supports" and any(
+                p["posts"] for p in result.get("plans", {}).values()
+            ):
+                evidence.views.pop("model", None)
+            if view := result.pop("_view", None):
+                if "parts" in result:
+                    view["names"] = {k: part["name"] for k, part in result["parts"].items()}
+                evidence.model(view)
         return result
 
 

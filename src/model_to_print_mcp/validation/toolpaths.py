@@ -18,6 +18,7 @@ class Layer:
     outer_segments: dict = field(default_factory=lambda: defaultdict(list))
     inherited_outer: set = field(default_factory=set)
     unclassified: set = field(default_factory=set)
+    brim: bool = False
 
     @property
     def middle(self):
@@ -83,6 +84,8 @@ def layers(lines, labels):
             outer_label = None
         elif line.startswith("; FEATURE:"):
             feature = line[11:]
+            if layer and feature == "Brim":
+                layer.brim = True
             outer_label = label if feature == "Outer wall" else None
             run = None
         elif line.startswith(("; WIPE_START", "; WIPE_END")):

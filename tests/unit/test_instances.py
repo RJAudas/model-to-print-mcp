@@ -429,7 +429,10 @@ def test_stale_at_stl_only_release_invalidates_job_and_withholds_output(folder, 
     bridge = Bridge(identity(folder / "A.blend"))
     router = instances.Router(lambda port: bridge)
     service = Session(router)
-    monkeypatch.setattr("model_to_print_mcp.validation.orientation.orient", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "model_to_print_mcp.validation.orientation.orient",
+        lambda *a, **k: {"orientation": {"build_axis": "Z"}},
+    )
     monkeypatch.setattr(
         "model_to_print_mcp.studio.make_project", lambda *a, **k: {"status": "unconfigured"}
     )

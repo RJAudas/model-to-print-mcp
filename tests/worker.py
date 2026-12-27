@@ -124,8 +124,9 @@ def offline(root):
 
 
 class Worker:
-    def __init__(self, root, case="bench"):
+    def __init__(self, root, case="bench", *, support_fixture=None):
         self.root = root.resolve()
+        self.support_fixture = support_fixture
         self.case = case
         self.path = self.root / ("Print Bench.blend" if case == "bench" else f"{case}.blend")
         self.sequence = 0
@@ -176,7 +177,13 @@ class Worker:
         for name in ("MODEL_TO_PRINT_STUDIO", "MODEL_TO_PRINT_PROFILES"):
             if name in os.environ:
                 self.env[name] = os.environ[name]
-        script = "prepare_bench.py" if self.case == "bench" else "prepare_demo.py"
+        script = (
+            HERE.parent
+            / "examples"
+            / ("prepare_bench.py" if self.case == "bench" else "prepare_demo.py")
+        )
+        if self.support_fixture:
+            script = HERE / "support_bench.py"
         with blender(root) as (base, opts):
             (root / "exports").mkdir()
             (root / "state").mkdir()
@@ -185,11 +192,13 @@ class Worker:
                 *base,
                 "--offline-mode",
                 "--python",
-                str(HERE.parent / "examples" / script),
+                str(script),
                 "--",
                 str(self.path),
             ]
-            if self.case == "blocked":
+            if self.support_fixture:
+                build.append(self.support_fixture)
+            elif self.case == "blocked":
                 build.append("blocked")
             subprocess.run(command(build, root / "build.jsonl"), **opts, check=True, timeout=65)
             original = digest(self.path)
@@ -211,7 +220,10 @@ class Worker:
                         or initial["scene"] != scene
                         or Path(initial["file"]) != self.path
                         or self.case == "bench"
-                        and (initial["active"] != "Bracket" or len(initial["objects"]) != 5)
+                        and (
+                            initial["active"] != (self.support_fixture or "Bracket")
+                            or len(initial["objects"]) != (4 if self.support_fixture else 5)
+                        )
                     ):
                         raise RuntimeError("Unexpected fixture or PID.")
                     self.env.update(

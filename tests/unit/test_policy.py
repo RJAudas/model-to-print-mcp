@@ -622,7 +622,8 @@ def test_required_bends_need_current_part_and_studio(service, tmp_path):
 
 
 def test_slicer_failure_holds_entire_batch(service, tmp_path, monkeypatch):
-    def failed(batch, folder, records, parts, wall_bends, *, before_slice):
+    def failed(batch, folder, records, parts, wall_bends, *, before_slice, blender):
+        assert blender
         before_slice()
         assert len(list(batch.glob("*.stl"))) == 2
         (batch / "partial.3mf").write_bytes(b"bad")
@@ -685,7 +686,7 @@ def two_plate_studio(tmp_path, monkeypatch):
         return {
             "dimensions_mm": [16, 12, 0.8],
             "triangles": 12,
-            "orientation": {"roots_checked": True},
+            "orientation": {"roots_checked": True, "build_axis": "Z"},
         }
 
     monkeypatch.setattr("model_to_print_mcp.validation.orientation.orient", orient)
