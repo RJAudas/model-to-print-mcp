@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import zlib
+from functools import cached_property
 
 import bpy
 import numpy as np
@@ -26,6 +27,27 @@ class PoseSurface:
         self.coords = np.asarray(points)
         self.low = Vector(self.coords.min(axis=0))
         self.high = Vector(self.coords.max(axis=0))
+
+    @cached_property
+    def shell_bounds(self):
+        """Group connected triangles without splitting the evaluated mesh."""
+        faces = np.asarray(self.triangles, dtype=np.int32)
+        labels = np.arange(len(self.points), dtype=np.int32)
+        while True:
+            # Merge the current roots of each triangle and shorten parent paths.
+            roots = labels[faces]
+            smallest = roots.min(axis=1, keepdims=True)
+            if np.all(roots == smallest):
+                break
+            np.minimum.at(labels, roots, smallest)
+            labels = labels[labels]
+
+        components, groups = np.unique(labels, return_inverse=True)
+        low = np.full((len(components), 3), np.inf)
+        high = np.full_like(low, -np.inf)
+        np.minimum.at(low, groups, self.coords)
+        np.maximum.at(high, groups, self.coords)
+        return low, high
 
     def nearest(self, point):
         return self.tree.find_nearest(point)
@@ -148,22 +170,40 @@ def pose_collision(a, b, locations=None):
         return "intersecting"
     if not a.closed or not b.closed:
         return "unverified"
-    # Aligned solids can overlap even when all vertices lie on boundary planes.
-    low = np.maximum(a.low, b.low)
-    high = np.minimum(a.high, b.high)
-    if np.all(high - low > 2e-5):
-        middle = Vector((low + high) / 2)
-        if (
-            a.nearest(middle)[3] > 1e-5
-            and b.nearest(middle)[3] > 1e-5
-            and a.contains(middle)
-            and b.contains(middle)
-        ):
-            return "intersecting"
     checks = [pose_inside(a, b), pose_inside(b, a)]
     if any(checks):
         return "intersecting"
-    return "unverified" if None in checks else "clear"
+    uncertain = None in checks
+    for middle in pose_overlap_centers(a, b):
+        if min(a.nearest(middle)[3], b.nearest(middle)[3]) <= 1e-5:
+            continue
+        inside = (a.contains(middle), b.contains(middle))
+        if all(inside):
+            return "intersecting"
+        if False not in inside:
+            uncertain = True
+    return "unverified" if uncertain else "clear"
+
+
+def pose_overlap_centers(a, b):
+    # Aligned faces can hide a volume overlap from both edge and vertex tests.
+    low = np.maximum(a.low, b.low)
+    high = np.minimum(a.high, b.high)
+    if not np.all(high - low > 2e-5):
+        return
+    yield Vector((low + high) / 2)
+
+    # The overall midpoint may lie between shells. Probe each overlapping
+    # pair as well, skipping pairs that only share a boundary plane.
+    starts, ends = a.shell_bounds
+    lows, highs = b.shell_bounds
+    if len(starts) == len(lows) == 1:
+        return
+    for start, end in zip(starts, ends):
+        low = np.maximum(start, lows)
+        high = np.minimum(end, highs)
+        for index in np.flatnonzero(np.all(high - low > 2e-5, axis=1)):
+            yield Vector((low[index] + high[index]) / 2)
 
 
 def pose_edge_gap(patch, prop, best, limit):

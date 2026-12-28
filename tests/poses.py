@@ -155,6 +155,38 @@ def check_grips(run, rejects, target, temp, cube):
     print("PASS dense import, labeled preview, measured thumb and closing digit, penetration")
 
 
+def check_shell_contacts(run, target, temp):
+    # Two disconnected 2 mm cubes in each mesh. The midpoint of the combined
+    # bounds lies in empty space, and every vertex is on a Y or Z boundary.
+    from model_to_print_mcp.blender.core import new_object, prism
+
+    vertices, faces = prism([(-1, -1), (1, -1), (1, 1), (-1, 1)], -6, 2)
+    offset = len(vertices)
+    vertices += [(x + 10, y, z) for x, y, z in vertices]
+    faces += [tuple(i + offset for i in face) for face in faces]
+    group = bpy.context.scene.collection
+    model = new_object("Pads", group, vertices, faces)
+    prop = new_object("Ledges", group, vertices, faces)
+    bind(
+        run,
+        target,
+        temp,
+        [model],
+        [chain("hand", (-6, 0, 0), (6, 0, 0))],
+        [{"bone": "hand", "prop_id": object_id(prop)}],
+    )
+    for shift, status, contact, verified in (
+        (2, "clear", "touching", True),
+        (0.5, "intersecting", "unverified", False),
+        (2.5, "clear", "gap", False),
+    ):
+        prop.location.x = shift
+        fit = look(run, target, [model])["fit"]
+        assert fit["collisions"][0]["status"] == status, fit
+        assert fit["contacts"][0]["status"] == contact and fit["verified"] is verified, fit
+    print("PASS separated shells distinguish flush contact, penetration and a gap")
+
+
 def check_stance(run, target, temp):
     from pose_fixture import wolf
 
@@ -433,6 +465,7 @@ def check_poses(run, rejects, temp, cube, handoff=None):
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(temp) / "character.blend"))
     target = run("inspect")["target_id"]
     check_grips(run, rejects, target, temp, cube)
+    check_shell_contacts(run, target, temp)
     check_stance(run, target, temp)
     check_knight(run, target, temp)
     state = check_dragon(run, target, temp)
