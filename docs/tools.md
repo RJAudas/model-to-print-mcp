@@ -103,6 +103,8 @@ Use [the parts workflow](print-parts.md) to compare keeping a design together wi
 
 ## Check and sample
 
+**Print checks can add removable geometry to the live scene.** Pass the intended `build_axes`, `layer_mm` and any requested `support_points_mm` on `check_mesh`. Assembly jobs place supports during `check_assembly`. See [removable supports](print-parts.md#removable-supports) for placement, review and removal. Use `mesh_only=true` for an inspection without edits or an export job.
+
 - `check_mesh(target_id, part_ids, review_required=False)` accepts 1–32 distinct IDs for the export. It reads evaluated viewport geometry with world transforms. Each object must have one connected closed solid, positive signed volume, consistent winding and no boundary, non-manifold or tiny edges or degenerate faces. Review the per-part counts. A failed check returns no job. A new check supersedes prior overlapping jobs in that session.
 - `sample_linear_motion(job_id, moving, fixed, axis="X", travel_mm=16, step_mm=1, reverse_mm=0)` takes one moving export ID and 1–32 distinct fixed IDs, including other exported parts and any extra obstacles. Use X, Y, Z or their negative forms. Use forward travel and step between 0.001 and 10,000. The optional opposite extent is between 0 and 10,000. The maximum is 512 sample and obstacle comparisons per request.
 

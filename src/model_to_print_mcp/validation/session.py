@@ -18,6 +18,7 @@ from ..fit_review import fit_review_page
 from ..settings import setting, state_directory
 from ..slice_queue import cancelled, check_cancelled
 from .features import analyze
+from .supports import attach, targets
 
 
 def require(condition, reason):
@@ -43,6 +44,7 @@ def fingerprints(parts):
     return {k: v["fingerprint"] for k, v in parts.items()}
 
 
+WRITE_ACTIONS = ("create", "stage", "make_parts", "model_supports", "rig_model", "pose_model")
 REVIEW_TARGET = ("pid", "file", "scene", "target_id")
 
 
@@ -58,6 +60,7 @@ class Session:
         # A recheck can replace a job, but cannot drop a requested review.
         self.review_parts = set()
         self.assembly_parts = set()
+        self.temporary = {}
         self.state = state_directory()
         self.state.mkdir(parents=True, exist_ok=True)
         self.leased = False
@@ -82,7 +85,7 @@ class Session:
                 raise
             status = (
                 "Write outcome unknown. Do not retry. "
-                if action in ("create", "stage", "make_parts", "rig_model", "pose_model")
+                if action in WRITE_ACTIONS
                 else ""
             )
             raise RuntimeError(status + "Check Lab and inspect again. " + str(exc)) from exc
@@ -158,10 +161,76 @@ class Session:
         )
         if plan := job.get("assembly"):
             job["review"]["assembly"] = plan["plan"]
+        if job.get("supports"):
+            job["review"]["supports"] = job["supports"]
         return dict(job["review"], export_ids=list(job["exports"]))
 
-    async def check(self, target_id, ids, *, review_required=False):
+    async def prepare_supports(self, job, axes, layer):
+        specs = {}
+        for key, part in job["parts"].items():
+            points = job["requested"].get(key, [])
+            possible = part.get("overhang_axes", [])
+            if not points and (not possible or (key in axes and axes[key] not in possible)):
+                continue
+            data = await self.request("feature_mesh", part=key)
+            require(
+                data["part"]["fingerprint"] == part["fingerprint"],
+                "Part changed. Repeat the mesh check.",
+            )
+            spec = await asyncio.to_thread(
+                targets, part, data["geometry"], axes.get(key), points, layer, job["bridge_mm"]
+            )
+            if spec["regions"] or points:
+                specs[key] = spec
+        job["supports"] = {}
+        target = self.scene["target_id"]
+        previous = {
+            k: v for key in job["parts"] for k, v in self.temporary.get((target, key), {}).items()
+        }
+        if not specs and not previous:
+            return
+        result = await self.request(
+            "model_supports", expected=fingerprints(job["parts"]), plans=specs, previous=previous
+        )
+        if "unresolved" in result:
+            return result["unresolved"]
+        plans = result["plans"]
+        require(plans.keys() == specs.keys(), "Incomplete support review.")
+        for key, plan in plans.items():
+            require(
+                plan["build_axis"] == specs[key]["build_axis"]
+                and plan["layer_mm"] == layer
+                and (not specs[key]["requested"] or plan["posts"]),
+                "Missing support or changed print pose.",
+            )
+            if plan["posts"]:
+                self.review_parts.add((self.scene["target_id"], key))
+        job["supports"] = plans
+        for key in job["parts"]:
+            self.temporary[target, key] = {
+                p["id"]: p["fingerprint"] for p in plans.get(key, {}).get("posts", [])
+            }
+
+    async def check(
+        self,
+        target_id,
+        ids,
+        *,
+        review_required=False,
+        build_axes=None,
+        support_points_mm=None,
+        layer_mm=0.2,
+        bridge_mm=10,
+        mesh_only=False,
+    ):
         self.target(target_id)
+        axes, points = build_axes or {}, support_points_mm or {}
+        require(
+            (axes.keys() | points.keys()) <= set(ids), "Choose support targets on checked parts."
+        )
+        require(
+            not mesh_only or not (axes or points), "Choose a print check for support placement."
+        )
         if review_required:
             self.review_parts.update((target_id, i) for i in ids)
         for k, j in list(self.jobs.items()):
@@ -169,7 +238,7 @@ class Session:
                 (j.get("assembly") or {}).get("fingerprints", {})
             ).intersection(ids):
                 self.jobs.pop(k)
-        report = await self.request("check", ids=ids)
+        report = await self.request("check", ids=ids, assess=not mesh_only)
         parts = report["parts"]
         valid_report(parts, ids)
         require(
@@ -184,13 +253,21 @@ class Session:
         )
         if assembly_required:
             self.review_parts.update((target_id, i) for i in ids)
-        key = uuid4().hex
-        self.jobs[key] = {
+        if mesh_only:
+            return dict(report, job_id=None)
+        job = {
             "parts": parts,
             "exports": ids,
             "motion": None,
             "assembly_required": assembly_required,
+            "axes": axes,
+            "requested": points,
+            "bridge_mm": bridge_mm,
         }
+        if not assembly_required and (problem := await self.prepare_supports(job, axes, layer_mm)):
+            return dict(report, passed=False, job_id=None, unresolved=problem)
+        key = uuid4().hex
+        self.jobs[key] = job
         return dict(
             report,
             job_id=key,
@@ -287,6 +364,7 @@ class Session:
         job = self.job(job_id)
         job["assembly_required"] = True
         job["assembly"] = None
+        build_axes = {**job["axes"], **build_axes}
         ids = job["exports"]
         target = self.scene["target_id"]
         self.assembly_parts.update((target, i) for i in ids)
@@ -346,6 +424,8 @@ class Session:
             "layer_mm": layer_mm,
             "build_axes": {k: p["build_axis"] for k, p in features.items()},
         }
+        if problem := await self.prepare_supports(job, plan["build_axes"], layer_mm):
+            return dict(report, passed=False, job_id=job_id, unresolved=problem)
         job["assembly"] = {"plan": plan, "fingerprints": expected}
         return dict(report, job_id=job_id, review=self.new_review(job))
 
@@ -604,7 +684,7 @@ class Session:
         from .. import handoff
         from ..face_colors import PaintedPart, validate_colors
         from ..plates import validate_layout
-        from ..process import PRINT_DEFAULTS
+        from ..process import BLENDER_DEFAULTS
         from ..studio import make_project
         from .bed import AXES
         from .orientation import orient
@@ -612,7 +692,7 @@ class Session:
 
         job = self.job(job_id)
         parts = job["parts"]
-        options = {}
+        options = {"blender": True}
         stage_options = {}
         if face_colors is not None:
             require(color_plates is None, "Choose either face colors or color plates.")
@@ -646,6 +726,33 @@ class Session:
             )
             build_axes = poses
             checks.update(plan["fingerprints"])
+        else:
+            require(
+                all(build_axes.get(k, v) == v for k, v in job["axes"].items()),
+                "Print pose changed. Repeat check_mesh with the new build_axes.",
+            )
+            build_axes = {**job["axes"], **build_axes}
+        plans = job.get("supports", {})
+        posts = {}
+        for k, plan in plans.items():
+            axis = plan["build_axis"]
+            require(
+                build_axes.get(k, axis) == axis,
+                "Print pose changed. Repeat support assessment and approval.",
+            )
+            build_axes[k] = axis
+            for post in plan["posts"]:
+                require(
+                    post["id"] not in checks and post["id"] not in posts,
+                    "Temporary supports must be distinct from permanent parts.",
+                )
+                posts[post["id"]] = post
+        checks.update(fingerprints(posts))
+        for k, axis in build_axes.items():
+            require(
+                k in plans or axis not in parts[k].get("overhang_axes", []),
+                "New overhangs. Repeat check_mesh with the intended build_axes.",
+            )
         requirements = self.required(job)
         if job.get("motion_requested") or requirements or any(p["slide"] for p in parts.values()):
             tested = job["motion"]
@@ -678,16 +785,22 @@ class Session:
         with tempfile.TemporaryDirectory(prefix=".staging-", dir=root) as tmp:
             batch = Path(tmp) / "batch"
             batch.mkdir()
+            staged_ids = [*ids, *posts]
             with self.live_check(job_id):
                 data = await self.request(
-                    "stage", ids=ids, expected=checks, directory=str(batch), **stage_options
+                    "stage",
+                    ids=staged_ids,
+                    expected=checks,
+                    directory=str(batch),
+                    **stage_options,
+                    **({"temporary": list(posts)} if posts else {}),
                 )
-            require([rec["id"] for rec in data["files"]] == ids, "Incomplete file set.")
+            require([rec["id"] for rec in data["files"]] == staged_ids, "Incomplete file set.")
             require(
-                {p.name for p in batch.iterdir()} == {f"part-{i}.stl" for i in ids},
+                {p.name for p in batch.iterdir()} == {f"part-{i}.stl" for i in staged_ids},
                 "Unexpected staged content.",
             )
-            for rec in data["files"]:
+            for rec in data["files"][: len(ids)]:
                 key = rec["id"]
                 filename = f"part-{key}.stl"
                 metrics = orient(
@@ -697,6 +810,20 @@ class Session:
                     load=load_axes.get(key),
                     build=build_axes.get(key),
                 )
+                axis = metrics["orientation"]["build_axis"]
+                require(
+                    key in plans or axis not in parts[key].get("overhang_axes", []),
+                    "Recheck supports with the selected build_axes before export.",
+                )
+                if key in plans:
+                    attach(
+                        batch / filename,
+                        parts[key],
+                        plans[key],
+                        metrics,
+                        rec.get("face_slots"),
+                        colors[0].material_slot if face_colors else None,
+                    )
                 if face_colors is not None:
                     options["paint"] = PaintedPart.from_stl(
                         batch / filename, colors, rec.pop("face_slots", None)
@@ -761,6 +888,6 @@ class Session:
             "review": dict(review, export_ids=list(ids)),
             "approved_revision": approved_revision,
             "files": verified,
-            "slicer_defaults": PRINT_DEFAULTS.copy(),
+            "slicer_defaults": BLENDER_DEFAULTS.copy(),
             "studio_project": project,
         }

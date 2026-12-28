@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field, StrictBool, StringConstraints
+from pydantic import Field, FiniteFloat, StrictBool, StringConstraints
 
 from . import face_colors as paint
 from . import plates, pose
@@ -25,6 +25,9 @@ Parts = Annotated[list[Part], Field(min_length=1, max_length=32)]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 Axis = Literal["X", "Y", "Z"]
 Direction = Literal["X", "Y", "Z", "-X", "-Y", "-Z"]
+SupportPoints = Annotated[
+    list[tuple[FiniteFloat, FiniteFloat, FiniteFloat]], Field(min_length=1, max_length=64)
+]
 
 
 @asynccontextmanager
@@ -62,6 +65,11 @@ mcp = FastMCP(
         "Use rig_model once and pose_model on the current rig, then inspect_pose for measured "
         "fit, corrections and contact close-ups. Stop at review unless print prep is requested. "
         "Plan printable pieces proactively for new Blender designs and revisit when shapes "
+        "change. For printing, set the intended build_axes on check_mesh. It adds removable "
+        "supports by default. Honor explicit support locations with support_points_mm even "
+        "on a bridge. Explain removal in order and name permanent features to protect. "
+        "For unresolved access, identify the feature and pause before export. "
+        "Reassess when poses or shapes "
         "change. Use analyze_print_features on actual geometry, including fused solids. "
         "Compare orientation or a minor adjustment with splitting. Prefer fewer pieces "
         "when comparable. Honor one-piece and no-glue constraints. Ask before restructuring "
@@ -313,8 +321,22 @@ async def check_mesh(
     part_ids: Parts,
     review_required: bool = False,
     preview: bool = False,
+    build_axes: dict[Part, Direction] | None = None,
+    support_points_mm: dict[Part, SupportPoints] | None = None,
+    layer_mm: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)] = 0.2,
+    bridge_mm: Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)] = 10,
+    mesh_only: bool = False,
 ) -> Result:
-    """Check evaluated Blender meshes for closed solids, winding and volume.
+    """Check permanent solids and add temporary Blender supports for printing by default.
+
+    For inspection alone use mesh_only=true (no edits or export job). For printing,
+    pass signed world build_axes by part ID, e.g. Z for upright. Set layer_mm to
+    match the process. bridge_mm estimates the printable two-anchor span. Map
+    support_points_mm to lists of XYZ world points on requested undersides, even
+    for short bridges. Automatic assessment still covers the whole part. Assembly
+    jobs place supports at check_assembly. Explain review.supports posts in removal
+    order, signed world exit directions and surfaces to keep. If unresolved, stop
+    before export and discuss the flagged location. Never export posts separately.
 
     Use IDs from inspect_scene or creation. Check the parts intended for export
     together. Review per-part errors before revising a design. Only a pass gives
@@ -330,7 +352,16 @@ async def check_mesh(
         return await service.evidence.check(
             service,
             "mesh",
-            service.check(target_id, part_ids, review_required=review_required),
+            service.check(
+                target_id,
+                part_ids,
+                review_required=review_required,
+                build_axes=build_axes,
+                support_points_mm=support_points_mm,
+                layer_mm=layer_mm,
+                bridge_mm=bridge_mm,
+                mesh_only=mesh_only,
+            ),
             preview,
         )
 
@@ -413,7 +444,8 @@ async def check_assembly(
     Resolve every obstruction or flag it. Review gaps, access, how each piece
     prints and remaining supports. Sampled snap deflection cannot prove physical
     fit, strength or retention. Pass chosen signed build_axes or review returned
-    poses. Wait for approval of the latest revision before export_stl. Recheck
+    poses. This adds temporary supports at the chosen layer_mm and print poses.
+    Pause on unresolved access. Wait for approval of the latest revision before export_stl. Recheck
     and obtain fresh approval after changes. Keep required slide tests separate.
     """
     service = session(ctx)
@@ -542,6 +574,8 @@ async def export_stl(
     face_colors: paint.FaceColors | None = None,
 ) -> Result:
     """Export oriented STLs from a passing job. With Bambu Studio configured this
+    keeps modeled supports with each part and turns slicer supports off. Report
+    support paths beneath the target and leave physical removal unverified. This
     also runs a test slice and verifies the editable Arachne 3MF. Wait for slicing
     approval when review is requested. Pass only the maker-approved review.revision
     as approved_revision. If stale, recheck the intended project and show the

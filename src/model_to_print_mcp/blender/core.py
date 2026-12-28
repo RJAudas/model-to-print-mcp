@@ -84,6 +84,7 @@ def inspect():
                 "role": obj.get("print_slide_role", ""),
                 "assembly": obj.get("print_kit", ""),
                 "piece": obj.get("print_piece", ""),
+                "temporary_support_for": obj.get("print_support_for", ""),
             }
         )
     return dict(info, objects=objects, count=len(objects))
@@ -214,7 +215,9 @@ def measure(obj, graph, *, face_slots=None):
                 for i, mat in zip(used, materials)
             ]
             report["material_fingerprint"] = token(
-                report["material_slots"], [m.session_uid if m else None for m in materials], assigned
+                report["material_slots"],
+                [m.session_uid if m else None for m in materials],
+                assigned,
             )
             face_slots[report["id"]] = assigned
         return report, (vertices, faces, triangles)
@@ -244,8 +247,26 @@ def preview(shapes):
     return {key: (vertices, triangles) for key, (vertices, _, triangles) in shapes.items()}
 
 
-def check(ids, capture=False):
+def check(ids, capture=False, assess=False):
     reports, shapes = snapshot(ids, face_slots={})
+    if assess:
+        for obj in resolve(ids):
+            if obj.get("print_support_for"):
+                raise ValueError("Check the permanent part. Temporary supports travel with it.")
+        for key, (vertices, _, triangles) in shapes.items():
+            # Avoid transferring a full feature mesh for a box or other clean part.
+            axes = set()
+            lo, hi = reports[key]["bounds_mm"]
+            for tri in triangles:
+                a, b, c = (Vector(vertices[i]) for i in tri)
+                normal = (b - a).cross(c - a)
+                for k, component in enumerate(normal):
+                    if abs(component) <= normal.length / math.sqrt(2):
+                        continue
+                    bed = hi[k] if component > 0 else lo[k]
+                    if max(abs(v[k] - bed) for v in (a, b, c)) > 0.001:
+                        axes.add(("-" if component > 0 else "") + "XYZ"[k])
+            reports[key]["overhang_axes"] = sorted(axes)
     result = {
         "parts": reports,
         "passed": all(r["passed"] for r in reports.values()),
@@ -263,13 +284,17 @@ def operations():
     # Lab executes the concatenated bundle. Offline Blender imports the modules.
     if "make_parts" in globals():
         poses = {k: globals()[k] for k in ("inspect_pose", "rig_model", "pose_model")}
-        extra = {k: globals()[k] for k in ("make_parts", "feature_mesh", "check_installation")}
+        extra = {
+            k: globals()[k]
+            for k in ("make_parts", "feature_mesh", "check_installation", "model_supports")
+        }
     else:
         from .assembly import check_installation
         from .parts import feature_mesh, make_parts
         from .pose_review import inspect_pose as inspect_character
         from .rig import pose_model as pose
         from .rig import rig_model as bind
+        from .supports import model_supports
 
         poses = {"inspect_pose": inspect_character, "rig_model": bind, "pose_model": pose}
 
@@ -277,6 +302,7 @@ def operations():
             "make_parts": make_parts,
             "feature_mesh": feature_mesh,
             "check_installation": check_installation,
+            "model_supports": model_supports,
         }
     return {
         "check": check,
@@ -568,7 +594,7 @@ def staged_slots(path, vertices, triangles, assigned):
     return result
 
 
-def stage(ids, expected, directory, material_fingerprint=None):
+def stage(ids, expected, directory, material_fingerprint=None, temporary=()):
     """Freeze evaluated viewport geometry. No selection, unit or render dependencies."""
     slots = {} if material_fingerprint is not None else None
     parts, shapes = snapshot(list(expected), expected, face_slots=slots)
@@ -578,7 +604,8 @@ def stage(ids, expected, directory, material_fingerprint=None):
     records = []
     for key in ids:
         vertices, _faces, triangles = shapes[key]
-        if slots is not None and parts[key].get("material_fingerprint") != material_fingerprint:
+        painted = slots is not None and key not in temporary
+        if painted and parts[key].get("material_fingerprint") != material_fingerprint:
             raise ValueError("Face materials changed. Repeat the mesh check.")
         # Triangulate exactly as the evaluated viewport did.
         group = bpy.data.collections.new("_print_staging")
@@ -604,7 +631,7 @@ def stage(ids, expected, directory, material_fingerprint=None):
             if "FINISHED" not in result:
                 raise ValueError("STL export did not complete.")
             record = {"id": key, "name": parts[key]["name"]}
-            if slots is not None:
+            if painted:
                 record["face_slots"] = staged_slots(path, vertices, triangles, slots[key])
             records.append(record)
         finally:

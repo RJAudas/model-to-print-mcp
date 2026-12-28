@@ -190,7 +190,8 @@ def test_changed_paint_blocks_release(tmp_path, monkeypatch, change):
     with pytest.raises(ValueError, match="either"):
         run(session.export(job, "mixed", color_plates=[], face_colors=REQUEST))
 
-    def simulate(*args, before_slice, paint):
+    def simulate(*args, before_slice, paint, blender):
+        assert blender
         assert paint.palette == ["#362E6E", "#FFFFE0", "#D4AF37"]
         for stage in ("draft", "reopen", "retry"):
             if stage == change:

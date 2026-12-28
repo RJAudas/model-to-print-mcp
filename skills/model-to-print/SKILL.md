@@ -112,6 +112,16 @@ Supply the passing job and a new folder name such as `bracket_01`, without a pat
 
 After slicing, lead with `studio_project.path` for the maker to preview the editable 3MF. Confirm Arachne from the saved settings and report the required wall checks from the final slice for each part. Report the print dimensions separately from the assembly dimensions. The automatic batch uses one material. Preserve a multicolor master's palette and overrides through a dedicated colored project. If Studio is unconfigured, say that only STLs were created. Never skip an obstacle, shorten the test or bypass a refused export.
 
+## Model removable supports
+
+For Blender print requests, pass only permanent parts to `check_mesh`. Use the intended signed `build_axes` by part ID, even when the maker says nothing about supports. Match `layer_mm` to the process and review the `bridge_mm` span estimate. Use `mesh_only=true` for inspection without edits or an export job. For assemblies confirm poses and layer height on `check_assembly`.
+
+Honor a requested location even for a short bridge. Map `support_points_mm` by part ID to a list of world XYZ points on the requested underside. Use the actual geometry and the feature report. Keep the automatic check on the rest of the part. Skip features that print unaided unless requested.
+
+Identify the temporary posts in `review.supports`, the feature each supports and the permanent surfaces to keep. Describe access, releasing the narrow contacts and sliding the posts out in the listed order along the returned Blender world directions. For an open slot, protect both side walls and the roof. If access is unresolved, identify the feature, explain the obstruction and pause before export. Offer a change and wait for the maker.
+
+After approval, export the permanent IDs with their modeled supports. Confirm support generation is off in the editable project and report the actual `support_paths` layers beneath each target before its overhang starts. Never prescribe support painting or turn on automatic generation to resolve a failed check. Leave physical print quality and removal unverified until the maker tests them.
+
 ## Review the print pose
 
 **Before modeling** a loaded part, trace the force from contact through each narrow root to the mount. For an existing mesh do this before export. State the assumed load, compare bed faces and explain the starting pose and wall count. Prefer walls that turn through the root within a layer. Check each root where the section splits, bed stability, height, mating faces and access to remove supports. Preserve the assembly pose for motion testing.

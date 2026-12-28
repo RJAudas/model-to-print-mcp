@@ -71,6 +71,8 @@ Look beside `settings.json` for each mode's latest JSON summary, step logs and t
 
 ## Background integration checks
 
+For removable supports, run `uv run --locked python tests/support_acceptance.py <fresh-folder>` with the Blender, Lab and Studio variables below. It uses the private worker, saves a local Blender evidence copy and checks the arm and slot in one project. It checks a bridge without a request, a clean spacer, a trapped ceiling and stale geometry separately. This is software verification. The [N4 and C5–C7 chat cases](../.agents/skills/test-model-to-print/references/cases.md#removable-supports-in-blender) require separate authorization.
+
 The full suite runs the following checks. To troubleshoot one independently, keep the maker's open Blender instance and live profile out of the test. Set these variables in a separate shell for the test processes. Use a new private run folder outside the repository.
 
 ```powershell

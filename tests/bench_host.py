@@ -61,7 +61,15 @@ def fixture(action):
     scene = bpy.context.scene
     if Path(bpy.data.filepath) != path or scene.name != "Print Bench":
         raise ValueError("Changed fixture.")
-    if action == "move-stop":
+    if action == "support-copy":
+        copy = root / "supports.blend"
+        if copy.exists() or bpy.ops.wm.save_as_mainfile(filepath=str(copy), copy=True) != {
+            "FINISHED"
+        }:
+            raise ValueError("Cannot save support evidence.")
+    elif action == "move-post":
+        next(o for o in scene.objects if o.get("print_support_for")).location.x += 0.5
+    elif action == "move-stop":
         scene.objects["Lid stop"].location.x = 54.5
     elif action == "edit":
         scene.objects["Bracket"].dimensions.z = 5

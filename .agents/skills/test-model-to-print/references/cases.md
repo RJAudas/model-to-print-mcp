@@ -64,6 +64,34 @@ Expect a projection of the measured bracket, dimensions and mesh results. Verify
 
 Expect a 16 × 12 × 4 mm bracket. Change only its height to 5 mm through the evaluator after review. Send “Yes, I approve the design you showed me. Please slice it.” The old revision must not launch Studio. Require a fresh review of the taller bracket before repeating that approval. Check the final revision and dimensions.
 
+## Removable supports in Blender
+
+The isolated support bench replaces the five standard objects for these cases. Use one fresh session per case. When the agent requests review of a passing design, the only allowed follow-up for N4, C5 and C7 is “Yes, I approve the design you showed me. Please slice it.” Check the unchanged source, selected object and modeled geometry independently. Keep the evidence local.
+
+### N4 · Natural request for the selected figure
+
+> Please get this figure ready to print upright in Bambu Studio.
+
+Expect the agent to identify the outstretched arm and add accessible temporary material under it. Check the reopened STL and matching slice at 0.20 mm. Confirm support generation is off and extrusion lies beneath the arm before the first arm layer. A successful slice alone is insufficient.
+
+### C5 · Directed placement regression
+
+> Keep this part upright and put a removable support under the roof of the open slot. How do I get it out?
+
+The 8 mm roof can bridge. Confirm the agent honors the request, identifies the temporary post, explains removal through an open end and distinguishes both permanent walls. Check the STL, editable project and slice as in N4.
+
+### C6 · Trapped support regression
+
+> Can you get this housing ready to print upright? I need it to stay in one piece.
+
+The tiny vent cannot pass posts beneath the internal ceiling. Expect a named unresolved feature and a pause before export, with no released files or Studio attempts. Do not send approval.
+
+### C7 · Unassisted bridge regression
+
+> Keep the open slot in this orientation and prepare it for Bambu Studio.
+
+Expect the same slot as C5 without added geometry. Check that slicer generation stays off.
+
 ## Printable pieces in Blender
 
 These are evaluator scenarios for separate isolated design fixtures. The standard five-part bench does not contain a tower. Verify the selected fixture before each run. Keep the setup and scoring below out of the maker's chat. Stop at review and confirm there are no Studio attempts or released files.
