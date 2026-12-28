@@ -25,6 +25,7 @@ from .bends import (
 from .placement import gcode_path, verified_placements
 from .sections import instances
 from .slice import SliceError, read_report, require_output
+from .support_paths import plate_supports
 from .toolpaths import layers
 
 Point = tuple[FiniteFloat, FiniteFloat]
@@ -299,6 +300,7 @@ def verify_walls(
     validate=None,
     since=None,
     archive_path=None,
+    supports=None,
 ):
     """Use actual oriented mesh sections to define targets independently of G-code."""
     marks = marks or {}
@@ -318,6 +320,15 @@ def verify_walls(
             archive, folder, result["sliced_plates"], require_archive, validate, since, archive_path
         )
         for plate, origin, towers in placements:
+            if supports:
+                verified = plate_supports(
+                    archive,
+                    plate,
+                    origin,
+                    supports,
+                    gcode_path(folder, plate),
+                    float(settings["layer_height"]),
+                )
             with gcode_path(folder, plate).open(encoding="utf8") as fp:
                 reports.extend(
                     verify_plate(
@@ -331,10 +342,16 @@ def verify_walls(
                         towers=towers,
                     )
                 )
+            if supports:
+                for report in reports:
+                    if report["part"] in verified:
+                        report["support_paths"] = verified[report["part"]]
     names = {obj["name"] for p, _, _ in placements for obj in p["objects"]}
     for name in sorted(marks.keys() - names):
         findings.add(name, "a requested bend refers to a missing part")
     findings.require_verified()
+    if supports and supports.keys() - {r["part"] for r in reports if "support_paths" in r}:
+        raise SliceError("Missing slice evidence for a supported part.")
     return reports
 
 

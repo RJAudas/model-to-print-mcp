@@ -16,6 +16,7 @@ PRINT_DEFAULTS = {
     "enable_support": "1",
     "enable_prime_tower": "1",
 }
+BLENDER_DEFAULTS = {**PRINT_DEFAULTS, "enable_support": "0"}
 
 
 class Coupon(Enum):
@@ -34,8 +35,8 @@ COUPON = {
 }
 
 
-def _settings(profile, coupon):
-    settings = PRINT_DEFAULTS.copy()
+def _settings(profile, coupon, *, blender=False):
+    settings = (BLENDER_DEFAULTS if blender else PRINT_DEFAULTS).copy()
     settings["wall_loops"] = str(max(int(profile.get("wall_loops", 2)), 2))
     if coupon:
         if coupon is not True and not isinstance(coupon, Coupon):
@@ -51,10 +52,10 @@ def _settings(profile, coupon):
     return settings
 
 
-def prepare(profile, *, coupon=False):
+def prepare(profile, *, coupon=False, blender=False):
     if profile.get("type") != "process" or profile.get("inherits") or profile.get("include"):
         raise ValueError("Supply a resolved Bambu Studio process JSON.")
-    result = {**profile, **_settings(profile, coupon)}
+    result = {**profile, **_settings(profile, coupon, blender=blender)}
     result.pop("only_one_wall_top", None)
     return result
 
@@ -62,9 +63,9 @@ def prepare(profile, *, coupon=False):
 SETTINGS = "Metadata/project_settings.config"
 
 
-def _project_settings(archive, coupon, rear_seam, object_walls):
+def _project_settings(archive, coupon, rear_seam, object_walls, blender):
     config = json.loads(archive.read(SETTINGS))
-    changes = _settings(config, coupon)
+    changes = _settings(config, coupon, blender=blender)
     if rear_seam:
         changes["seam_position"] = "back"
     filaments = config.get("filament_settings_id")
@@ -113,7 +114,9 @@ def _project_settings(archive, coupon, rear_seam, object_walls):
     return config
 
 
-def prepare_project(source, destination, *, coupon=False, rear_seam=False, object_walls=None):
+def prepare_project(
+    source, destination, *, coupon=False, rear_seam=False, object_walls=None, blender=False
+):
     """Record explicit project overrides after the slicer's final 3MF export."""
     if destination.suffix.lower() != ".3mf":
         raise ValueError("Use a new .3mf destination.")
@@ -125,7 +128,7 @@ def prepare_project(source, destination, *, coupon=False, rear_seam=False, objec
             raise ValueError("Use an editable project without duplicates or embedded G-code.")
         if not ET.fromstring(archive.read("3D/3dmodel.model")).findall("{*}build/{*}item"):
             raise ValueError("Expected editable parts.")
-        config = _project_settings(archive, coupon, rear_seam, object_walls)
+        config = _project_settings(archive, coupon, rear_seam, object_walls, blender)
         payload = json.dumps(config, indent=2, ensure_ascii=False).encode()
         with ZipFile(destination, "x") as output:
             for entry in archive.infolist():

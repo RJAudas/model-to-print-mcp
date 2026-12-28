@@ -86,7 +86,12 @@ def check_project(project, folder, result, request):
         "Missing Arachne override.",
     )
     marks = {f"part-{key}.stl": value for key, value in (request.get("wall_bends") or {}).items()}
-    reports = verify_walls(project, folder, marks, require_archive=True)
+    check(
+        "enable_support" in keys and settings["enable_support"] == "0",
+        "Expected slicer support generation off for Blender.",
+    )
+    supports = {f"part-{k}.stl": v for k, v in result["review"].get("supports", {}).items()}
+    reports = verify_walls(project, folder, marks, require_archive=True, supports=supports)
     info = result["studio_project"]
     check(reports == info["wall_bends"], "Wall reports differ.")
     check_handoff(project, folder, result, settings, reports)

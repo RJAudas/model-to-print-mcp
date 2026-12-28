@@ -138,6 +138,8 @@ def model(image, d, v):
                 if alert
                 else ((38, 105, 208) if key == v.get("moving") else (17, 148, 139))
             )
+            if key in v.get("temporary", ()):
+                base = (232, 139, 30)
             for tri in tris:
                 a, b, c = [xyz[j] for j in tri]
                 u = [j - k for j, k in zip(b, a, strict=True)]
@@ -169,10 +171,17 @@ def model(image, d, v):
                     a, b = project(0.8 * x - 0.6 * y, 0.3 * x + 0.4 * y + 0.866025 * z)
                     d.ellipse((a - 14, b - 14, a + 14, b + 14), outline="white", width=5)
                     d.ellipse((a - 13, b - 13, a + 13, b + 13), outline=RED, width=3)
-        names = [v.get("names", {}).get(k, str(k)) for k, _ in group]
+        names = [
+            v.get("names", {}).get(k, str(k)) for k, _ in group if k not in v.get("temporary", ())
+        ]
+        if v.get("temporary"):
+            count = len(v["temporary"])
+            names.append(f"{count} temporary {'post' if count == 1 else 'posts'}")
         label(d, left + 14, top + h - 38, ", ".join(names)[: max(1, int((w - 42) / 9))], 15, MUTED)
     if motion:
         label(d, 30, 458, "Blue = mover     Teal = fixed     Red = overlapping obstacle", 17)
+    elif v.get("temporary"):
+        label(d, 30, 458, "Orange = removable supports     Teal = permanent parts", 17)
     elif v.get("invalid"):
         detail = (
             "Yellow = open or non-manifold edges"

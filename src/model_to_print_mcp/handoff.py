@@ -56,6 +56,28 @@ def readme(index):
             f"- Plate {part['plate']} · {label(part['name'])} "
             f"([{part['file']}]({part['file']})) · {part['wall_status'].replace('_', ' ')}"
         )
+    if any(part.get("supports") for part in index["parts"]):
+        lines.extend(
+            [
+                "",
+                "## Removing temporary supports",
+                "",
+                (
+                    "After printing, release the narrow contacts on the listed posts in order. "
+                    "Slide each post out along the indicated Blender world axis. "
+                    "Keep the surrounding walls, roof and all other part geometry intact. "
+                    "Ease of removal has not been tested."
+                ),
+                "",
+            ]
+        )
+        for part in index["parts"]:
+            for post in part.get("supports", []):
+                lines.append(
+                    f"- {label(part['name'])} · {label(post['name'])} at plate XY "
+                    f"{post['plate_xy_mm']} mm · remove toward {post['remove_toward']} "
+                    f"· layers {post['first_layer']}–{post['last_layer']}"
+                )
     if "color_plates" in index:
         lines.extend(["", "## Color plates", ""])
         for plate in index["color_plates"]:
@@ -105,6 +127,7 @@ def stage(batch, folder, job_id, review, approval, files, project, stls):
                 "file": name,
                 "plate": report["plate"],
                 "wall_status": report["status"],
+                **({"supports": report["support_paths"]} if report.get("support_paths") else {}),
             }
         )
     identity = {"job_id": job_id, "revision": review["revision"]}

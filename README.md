@@ -59,7 +59,7 @@ The request supplied the clearance. The next challenge is helping an agent choos
 | [`make_print_parts`](docs/print-parts.md) | Makes pieces from new profiles or local cuts on copies of existing solids. Builds both halves of glued, seated, captured and snap joints. |
 | [`check_assembly`](docs/print-parts.md) | Checks installation in order, clearances, access and a supplied functional path before review. |
 | `create_dovetail_slide` | Saves a recovery copy and creates a matching rail and carriage with adjustable lengths and a horizontal gap per side. |
-| `check_mesh` | Checks evaluated solids and issues a job for the parts that passed together. |
+| [`check_mesh`](docs/print-parts.md#removable-supports) | Checks solids and models removable supports in Blender for printing. Use `mesh_only=true` for inspection without edits. |
 | `sample_linear_motion` | Tests a moving part against the specified fixed parts and reports overlap at each position, including the first obstruction. |
 | `export_stl` | Rechecks the job, compares print poses, verifies the exported copies and releases the batch together. With Studio configured, it also prepares and test-slices the editable project. |
 

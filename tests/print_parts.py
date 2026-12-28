@@ -7,6 +7,7 @@ import bpy
 from model_to_print_mcp.blender import core
 from model_to_print_mcp.blender.parts import boolean, profile_shape
 from model_to_print_mcp.validation.features import analyze
+from model_to_print_mcp.validation.supports import targets
 
 
 def block(x, y, z, dx, dy, dz):
@@ -195,7 +196,37 @@ def check_starts(run, target):
     print("PASS unsupported start and clean rotated one-piece pose")
 
 
+def check_sloped_support(run, target):
+    # z = 10 + 0.5*x above the single automatic sample at (0, 0).
+    ramp = {
+        "origin_mm": [0, 2, 0],
+        "rotation_deg": [90, 0, 0],
+        "depth_mm": 4,
+        "outline_mm": [[-4, 0], [-2, 0], [-2, 9], [2, 11], [2, 14], [-4, 14]],
+    }
+    model = core.new_object("Ramp", bpy.context.scene.collection, *profile_shape(ramp))
+    key = core.object_id(model)
+    data = run("feature_mesh", target=target, part=key)
+    plan = targets(data["part"], data["geometry"], "Z", [], 0.2, 10)
+    result = run(
+        "model_supports",
+        target=target,
+        expected={key: data["part"]["fingerprint"]},
+        plans={key: plan},
+    )
+    (post,) = result["plans"][key]["posts"]
+    assert post["half_width_mm"] == 1 and post["remove_toward"] == "X"
+    assert abs(post["target_z_mm"] - 9.88) < 1e-5
+    (obj,) = core.resolve([post["id"]])
+    vertices = [v.co for v in obj.data.vertices]
+    assert abs(max(v.z for v in vertices) - 9.86) < 1e-5
+    assert all(v.z < 10 + 0.5 * v.x for v in vertices)
+    assert max(v.z for v in vertices if abs(v.x) > 0.9) < 9.5
+    print("PASS sloped roof with a fitted breakaway tip and clear shoulders")
+
+
 def check_parts(run, rejects, target, temp):
     check_starts(run, target)
+    check_sloped_support(run, target)
     check_tower(run, rejects, target, temp)
     check_joints(run, rejects, target, temp)

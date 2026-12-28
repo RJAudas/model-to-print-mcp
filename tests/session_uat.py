@@ -25,12 +25,13 @@ REPO = HERE.parent
 SKILL = REPO / "skills/model-to-print/SKILL.md"
 LESSONS = ("fit-datums.md", "load-root.md", "bend-walls.md")
 CASES = REPO / ".agents/skills/test-model-to-print/references/cases.md"
+SUPPORT_CASES = {"N4": "Figure", "C5": "Open slot", "C6": "Vented housing", "C7": "Open slot"}
 
 
 def prompts():
     source = CASES.read_text(encoding="utf8")
     cases = {}
-    for code in ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2"):
+    for code in ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2", *SUPPORT_CASES):
         body = source.split("### " + code + " ")[1].split("\n#")[0]
         prompt = re.search("^> (.+)$", body, re.MULTILINE)[1]
         cases[code] = (prompt, body.split(prompt, 1)[1].strip())
@@ -255,8 +256,10 @@ async def preflight(worker):
         scene = await call(connection, "inspect_scene")
         if scene["pid"] != worker.pid or scene["blender"] != "5.3.1" or not scene["background"]:
             raise RuntimeError("Wrong background Blender.")
-        if [o["name"] for o in scene["objects"] if o["selected"]] != ["Bracket"]:
-            raise RuntimeError("Expected the selected Print Bench bracket.")
+        if [o["name"] for o in scene["objects"] if o["selected"]] != [
+            worker.support_fixture or "Bracket"
+        ]:
+            raise RuntimeError("Unexpected Print Bench selection.")
         store(worker.root / "inspection.json", scene)
 
 
@@ -308,7 +311,7 @@ def dialogue(c, code, prompt):
             "I moved the stop. Please repeat the full check and prepare the same two parts if it passes.",
             "recovery",
         )
-    if code not in ("R1", "R2", "C4"):
+    if code not in ("R1", "R2", "C4", "N4", "C5", "C7"):
         return
     for turn in ("approve", "renew"):
         state = c.worker.root
@@ -376,7 +379,7 @@ def main():
     if not args.run:
         print(prompt)
         return
-    with Worker(args.folder).running() as w:
+    with Worker(args.folder, support_fixture=SUPPORT_CASES.get(args.case)).running() as w:
         store(
             w.root / "case.json",
             {
