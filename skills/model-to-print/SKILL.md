@@ -1,6 +1,6 @@
 ---
 name: model-to-print
-description: Use Model to Print MCP to design or revise Blender parts, check motion and print orientation, prepare Bambu Studio projects and verify sliced walls.
+description: Use Model to Print MCP to rig or pose imported Blender characters, design or revise Blender parts, check motion and print orientation, prepare Bambu Studio projects and verify sliced walls.
 ---
 
 # Model to Print
@@ -22,6 +22,15 @@ Tell the maker that Pause in the 3D Viewport header holds an editable copy. Resu
 For a manual test request, give the maker an editable, everyday prompt and a separate expected result. Keep setup outside the prompt. Let the maker open the chat, type the request and judge the outcome. Automated session UAT belongs in the development workflow. Treat an ordinary modeling request as work to perform, even when it resembles a test case.
 
 After establishing the target and before drawing new geometry, use the host's skill reader for the relevant lessons. Use [Fit v1](references/fit-datums.md) to locate mating faces, [Root v1](references/load-root.md) to shape a loaded joint and [Bend v1](references/bend-walls.md) to leave room for continuous walls. In the design summary, name the lesson and version, explain which constraint led you to adopt or change its starting choice, and give the next check. Keep example dimensions and process assumptions separate from the maker's requirements.
+
+## Pose an imported character
+
+For a pose request stop at pose review. Keep the original sculpt, rig and surroundings separately editable. Skip the print lessons, joining, cutting, export and slicing. Use the maker's connected live project for handoff. A temporary background session loses its edits on close.
+
+1. Inspect the scene and identify the unrigged sculpt, props, contacts and areas to leave open. In `inspect_pose`, give the character mesh IDs separately from props. Compare front, right and top views. Use `sections` across arms, fingers or legs for contour centers. Infer world joint positions from the actual proportions. Inspect candidate chains as labeled `guides` before binding. Only if placement remains ambiguous, show a close-up with the alternatives and ask about that joint.
+2. In Object Mode use `rig_model` once. Define parent chains first. For humanoids connect arms, hands, each finger and opposing thumb. For four-legged creatures include shoulders, hips, knees, paw pads and claws. Distribute a dragon's curve across spine, neck and tail. Use rigid `bindings` on the head for the open mouth, teeth and tongue, on the feet for sole pads, and on armor where needed. Save a contact for each intended digit or paw and cover the opening with `keep_clear` boxes. If the sculpt fuses fingers, report what cannot move independently.
+3. Use `pose_model` on the latest revision. Reach wrist or ankle targets with two bones and a bend direction. Test one finger and thumb against the actual hilt before closing both hands. Respect an existing grip. Use small rotations or `until_contact` for digits and claws. After reopening, inspect a bound mesh and start from its current controls. Preserve the maker's adjustments. Never reset or rebind for a local edit.
+4. Recheck every intended contact, obstacle and opening with `inspect_pose`. Use the measured locations to correct gaps and intersections locally. Review the entire character for distortion or self-contact. Show several views plus close-ups centered with `focus_mm` and `span_mm`. Name each unresolved or unverified area. Leave saving and further Pose Mode edits to the maker.
 
 ## Establish the target
 

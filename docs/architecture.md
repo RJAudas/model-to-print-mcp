@@ -45,7 +45,7 @@ A change to a part or obstacle invalidates affected design checks. A pose change
 
 ## What exists today
 
-- [The server](../src/model_to_print_mcp/server.py) starts without Lab. The eight Blender tools share one live session and start the private [Lab connection](../src/model_to_print_mcp/lab.py) on demand. The [Blender code](../src/model_to_print_mcp/blender/core.py) performs scene edits, solid checks, collision queries and mesh export.
+- [The server](../src/model_to_print_mcp/server.py) starts without Lab. The eleven Blender tools share one live session and start the private [Lab connection](../src/model_to_print_mcp/lab.py) on demand. The [Blender code](../src/model_to_print_mcp/blender/core.py) performs scene edits, solid checks, collision queries and mesh export.
 - [`verify_slice`](tools.md#verify-an-existing-slice) checks files under a configured input directory through the same wall verifier. It bypasses live session state and never launches a slicer.
 - [`prepare_stl`](stl-input.md) applies the solid criteria to STL triangles without Blender and sends a private millimeter copy through the shared pose, Studio and wall checks. File preparation has no access to a live job.
 - [Session policy](../src/model_to_print_mcp/validation/session.py) tracks jobs and motion requirements. It still uses Blender object IDs and scene fingerprints and calls Studio directly during export.

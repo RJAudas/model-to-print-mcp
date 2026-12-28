@@ -45,7 +45,7 @@ def identity():
     }
 
 
-def check_target(target):
+def check_target(target, *, allow_pose=False):
     info = identity()
     if info["target_id"] != target:
         raise ValueError("Scene, instance or units changed. Inspect again.")
@@ -53,7 +53,7 @@ def check_target(target):
         raise ValueError("Save the Blender project before using print tools.")
     if info["system"] != "METRIC" or abs(info["scale"] - 0.001) > 1e-9:
         raise ValueError("Use a metric scene with one unit per mm (scale 0.001).")
-    if info["mode"] != "OBJECT":
+    if info["mode"] != "OBJECT" and not (allow_pose and info["mode"] == "POSE"):
         raise ValueError("Switch to Object Mode.")
     return info
 
@@ -75,6 +75,8 @@ def inspect():
                 "name": obj.name,
                 "type": obj.type,
                 "selected": obj.select_get(view_layer=layer),
+                "pose_rig": obj.get("mtp_rig", "") if obj.type == "ARMATURE" else "",
+                "armature_id": object_id(arm) if (arm := obj.find_armature()) else None,
                 "dimensions_mm": world_dimensions(obj.evaluated_get(graph), factor)
                 if factor
                 else None,
@@ -94,7 +96,7 @@ def run_request(encoded):
         if action == "inspect":
             result = inspect()
         else:
-            check_target(args.pop("target"))
+            check_target(args.pop("target"), allow_pose=action in ("inspect_pose", "pose_model"))
             result = operations()[action](**args)
         return {"ok": True, "data": result}
     except ValueError as exc:
@@ -281,6 +283,7 @@ def check(ids, capture=False, assess=False):
 def operations():
     # Lab executes the concatenated bundle. Offline Blender imports the modules.
     if "make_parts" in globals():
+        poses = {k: globals()[k] for k in ("inspect_pose", "rig_model", "pose_model")}
         extra = {
             k: globals()[k]
             for k in ("make_parts", "feature_mesh", "check_installation", "model_supports")
@@ -288,7 +291,12 @@ def operations():
     else:
         from .assembly import check_installation
         from .parts import feature_mesh, make_parts
+        from .pose_review import inspect_pose as inspect_character
+        from .rig import pose_model as pose
+        from .rig import rig_model as bind
         from .supports import model_supports
+
+        poses = {"inspect_pose": inspect_character, "rig_model": bind, "pose_model": pose}
 
         extra = {
             "make_parts": make_parts,
@@ -302,6 +310,7 @@ def operations():
         "motion": motion,
         "stage": stage,
         **extra,
+        **poses,
     }
 
 

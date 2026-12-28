@@ -1,6 +1,10 @@
 # Model to Print MCP tools
 
-The server advertises eight live Blender tools and two file tools. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. Both file tools remain available. A missing input directory affects only the file tools.
+The server advertises eleven live Blender tools and two file tools. It starts Lab on the first request that needs Blender. If Lab is missing, check the executable, bridge port and add-on before inspecting again. Both file tools remain available. A missing input directory affects only the file tools.
+
+## Rig and pose a character
+
+Follow the [editable pose workflow](posing.md) to inspect a sculpt and props with `inspect_pose`, bind the model once with `rig_model` and refine the current controls with `pose_model`. Inspection and pose edits also work in Pose Mode. Leave objects separate for maker review.
 
 ## Prepare an existing STL
 

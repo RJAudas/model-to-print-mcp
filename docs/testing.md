@@ -119,7 +119,7 @@ After a user-facing change, run the affected [session cases](../.agents/skills/t
 
 > Run automated Model to Print UAT. Open fresh Codex sessions in the disposable test project, send the case prompts and follow-ups, then check the tool results and files.
 
-Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the ten print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
+Resolve the local **UAT Sessions** project by folder in the desktop project list. The Windows runner uses a fresh Codex app-server with a read-only client, host skill reading and the thirteen Model to Print tools. The optional maker skill lives in the individual worker's extra skill root. Nothing is installed into the shared project. Check that the client can actually load its instructions. Keep the ordinary modeling comparison separate.
 
 Use the background environment above. Omit `--run` for prompt preparation. Only use it with permission to start and drive fresh test sessions. Supply the verified project path and a fresh worker folder for each case. Keep each case's follow-ups in the original thread.
 
@@ -129,6 +129,8 @@ uv run --locked python tests/session_uat.py "$run/slide" --project $project --ca
 uv run --locked python tests/session_uat.py "$run/clearance" --project $project --case C4 --skill --run
 uv run --locked python tests/session_uat.py "$run/stop" --project $project --case C3 --run
 ```
+
+Cases P1 through P4 use the isolated Pose Bench instead of Print Bench. Each starts with an unrigged character and its own prop. Compare the evaluated vertices and bone endpoints in the evaluator's `posed` observations with the contact reports and close-ups. No export or slice is expected. The offline checks use known landmarks on synthetic models. Only fresh sessions exercise the agent's choice of landmarks and follow-ups.
 
 Independent invocations can overlap. R1 is the natural README review request. C4 separately exercises the 0.30 mm fit even if R1 chooses a different clearance. The other cases come from the [case list](../.agents/skills/test-model-to-print/references/cases.md). Remove `--skill` for the comparison without the maker skill.
 

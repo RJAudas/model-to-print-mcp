@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from parallel import call, client
-from worker import HERE, TOOLS, Worker, digest, read, store
+from worker import HERE, POSE_CASES, TOOLS, Worker, digest, read, store
 
 from model_to_print_mcp.quiet import command
 
@@ -31,7 +31,8 @@ SUPPORT_CASES = {"N4": "Figure", "C5": "Open slot", "C6": "Vented housing", "C7"
 def prompts():
     source = CASES.read_text(encoding="utf8")
     cases = {}
-    for code in ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2", *SUPPORT_CASES):
+    bench_cases = ("N1", "N2", "N3", "C1", "C2", "C3", "C4", "V1", "R2")
+    for code in (*bench_cases, *SUPPORT_CASES, *POSE_CASES):
         body = source.split("### " + code + " ")[1].split("\n#")[0]
         prompt = re.search("^> (.+)$", body, re.MULTILINE)[1]
         cases[code] = (prompt, body.split(prompt, 1)[1].strip())
@@ -256,10 +257,9 @@ async def preflight(worker):
         scene = await call(connection, "inspect_scene")
         if scene["pid"] != worker.pid or scene["blender"] != "5.3.1" or not scene["background"]:
             raise RuntimeError("Wrong background Blender.")
-        if [o["name"] for o in scene["objects"] if o["selected"]] != [
-            worker.support_fixture or "Bracket"
-        ]:
-            raise RuntimeError("Unexpected Print Bench selection.")
+        expected = POSE_CASES.get(worker.case, worker.support_fixture or "Bracket")
+        if [o["name"] for o in scene["objects"] if o["selected"]] != [expected]:
+            raise RuntimeError("Unexpected fixture selection.")
         store(worker.root / "inspection.json", scene)
 
 
@@ -379,7 +379,8 @@ def main():
     if not args.run:
         print(prompt)
         return
-    with Worker(args.folder, support_fixture=SUPPORT_CASES.get(args.case)).running() as w:
+    case = args.case if args.case in POSE_CASES else "bench"
+    with Worker(args.folder, case, support_fixture=SUPPORT_CASES.get(args.case)).running() as w:
         store(
             w.root / "case.json",
             {

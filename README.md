@@ -55,6 +55,9 @@ The request supplied the clearance. The next challenge is helping an agent choos
 | [`verify_slice`](docs/tools.md#verify-an-existing-slice) | Checks an existing editable 3MF and matching Studio slice folder for continuous walls without opening Blender or slicing again. |
 | [`prepare_stl`](docs/stl-input.md) | Checks a trusted STL against known dimensions and prepares an editable project and test slice in Studio without Blender. |
 | `inspect_scene` | Identifies the live file, scene, units, selection and object IDs. Returns evaluated mesh dimensions along world axes in millimeters for metric scenes. |
+| [`inspect_pose`](docs/posing.md) | Shows the sculpt and props from several angles, measures cross sections and checks contacts and clearance on the posed mesh. |
+| [`rig_model`](docs/posing.md) | Fits a native Blender armature to agent-supplied joint paths and binds the unrigged sculpt for Pose Mode. |
+| [`pose_model`](docs/posing.md) | Turns bones or reaches for targets from the current pose, including after a maker saves and reopens the scene. |
 | [`analyze_print_features`](docs/print-parts.md) | Locates unsupported starts, possible bridges and restricted support access inside a Blender mesh. |
 | [`make_print_parts`](docs/print-parts.md) | Makes pieces from new profiles or local cuts on copies of existing solids. Builds both halves of glued, seated, captured and snap joints. |
 | [`check_assembly`](docs/print-parts.md) | Checks installation in order, clearances, access and a supplied functional path before review. |
@@ -78,7 +81,7 @@ The server has no automatic mesh repair, screw-motion test or physical strength 
 ## Try the local demo
 
 1. Read the [security limits](SECURITY.md) before starting the local bridge. Follow [Windows setup](docs/windows.md) to install Model to Print and the matching Blender Lab server and add-on. See [compatibility](NOTICE.md) and the [upgrade guide](docs/windows.md#updating-an-existing-installation).
-2. Use the standard server for everyday modeling. Confirm the bridge is connected to the intended Blender instance. Inspection works before saving. The other Blender tools require a saved metric project in Object Mode with scale 0.001, one millimeter per Blender unit.
+2. Use the standard server for everyday modeling. Confirm the bridge is connected to the intended Blender instance. Inspection works before saving. Use a saved metric project in Object Mode with scale 0.001, one millimeter per Blender unit. [Character inspection and posing](docs/posing.md) also work in Pose Mode.
 3. Try the [maker-led prompts](docs/manual-testing.md) or the [controlled examples](examples/README.md). In the clear slide example, 17 positions pass and two STLs are released. In the blocked example, both endpoints clear but the first overlap occurs at 4 mm. The blocked job must release no files.
 
 ## How we judge progress

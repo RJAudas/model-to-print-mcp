@@ -24,7 +24,15 @@ def program(action, payload, claim=None):
     folder = files(__package__ + ".blender")
     source = "\n".join(
         folder.joinpath(n).read_text(encoding="utf8")
-        for n in ("core.py", "parts.py", "assembly.py", "supports.py", "lease.py")
+        for n in (
+            "core.py",
+            "parts.py",
+            "assembly.py",
+            "supports.py",
+            "pose_review.py",
+            "rig.py",
+            "lease.py",
+        )
     )
     return source + (
         f"\nresult = guarded(identity, run_request, {encoded!r}, "
